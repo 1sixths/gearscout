@@ -134,25 +134,72 @@ function GS:ApplyCrests(t)
     rw.crest, rw.approx and "approx" or "per run", avg))
 end
 
--- Zero-travel task: crests already in your bags that can be spent right now.
+local SLOT_NAME = {
+  [1] = "Head", [2] = "Neck", [3] = "Shoulder", [5] = "Chest", [6] = "Waist", [7] = "Legs", [8] = "Feet",
+  [9] = "Wrist", [10] = "Hands", [11] = "Ring 1", [12] = "Ring 2", [13] = "Trinket 1", [14] = "Trinket 2",
+  [15] = "Back", [16] = "Main hand", [17] = "Off hand",
+}
+GS.SLOT_NAME = SLOT_NAME
+
+-- Zero-travel task: crests already in your bags that can be spent right now, item by item.
 function GS:AddSpendCrestTask(tasks)
   local st, C = self.crest, CrestData()
   if not st or not C then return end
-  local n, gain, parts = 0, 0, {}
+  local cost = C.costPerRank or 20
+  local n, gain, bySlot, order = 0, 0, {}, {}
   for _, ct in ipairs(C.types) do
     local r = st.ready[ct.key]
     if r and r.n > 0 then
       n, gain = n + r.n, gain + r.gain
-      parts[#parts + 1] = fmt("%d× %s", r.n, ct.name or ct.key)
+      for i = 1, r.n do
+        local up = st.needs[ct.key][i]
+        local g = bySlot[up.slot]
+        if not g then
+          g = { slot = up.slot, track = up.track, lo = up.rank - 1, hi = up.rank, gain = 0, crests = 0, name = ct.name or ct.key }
+          bySlot[up.slot] = g
+          order[#order + 1] = g
+        end
+        g.lo, g.hi = min(g.lo, up.rank - 1), max(g.hi, up.rank)
+        g.gain, g.crests = g.gain + up.gain, g.crests + cost
+      end
     end
   end
-  if n > 0 then
-    local t = {
-      id = "spend_crests", cat = "vault", title = fmt("Spend crests: %d upgrades ready", n),
-      mins = 3, value = gain / ns.Data.ilvlSlots, solo = true,
-      detail = "Visit the upgrade vendor: " .. table.concat(parts, ", ") .. ".",
-    }
-    t.eff = t.value / (t.mins / 60)
-    tasks[#tasks + 1] = t
+  if n == 0 then return end
+  table.sort(order, function(a, b) return a.gain > b.gain end)
+  local steps = {}
+  for _, g in ipairs(order) do
+    steps[#steps + 1] = fmt("%s: %s %d/6 -> %d/6 (+%d ilvl, %d %s)", SLOT_NAME[g.slot] or ("slot " .. g.slot),
+      g.track, g.lo, g.hi, g.gain, g.crests, g.name)
+  end
+  local t = {
+    id = "spend_crests", cat = "vault", title = fmt("Upgrade gear with crests: %d upgrades ready", n),
+    mins = 3, value = gain / ns.Data.ilvlSlots, solo = true, steps = steps,
+    detail = "At the item upgrade vendor. Best first: " .. (steps[1] or ""),
+  }
+  t.eff = t.value / (t.mins / 60)
+  tasks[#tasks + 1] = t
+end
+
+-- Crests you can't use (nothing left to upgrade with them) traded up into a type you can use.
+function GS:AddCrestTradeTasks(tasks)
+  local st, C = self.crest, CrestData()
+  if not st or not C or not C.tradeUp then return end
+  for from, tr in pairs(C.tradeUp) do
+    local held = st.held[from] or 0
+    local useless = (#(st.needs[from] or {}) == 0)
+    local bundles = floor(held / (tr.ratio or 3))
+    if useless and bundles > 0 then
+      local g = self:CrestGain(tr.to, bundles)
+      if g > 0 then
+        local t = {
+          id = "trade_" .. from, cat = "vault", mins = 3, solo = true, approx = tr.approx,
+          title = fmt("Trade %d %s crests up into %d %s", bundles * (tr.ratio or 3), from, bundles, tr.to),
+          value = g / ns.Data.ilvlSlots,
+          detail = tr.note or "You have nothing left to upgrade with these; the higher crests fund real upgrades.",
+        }
+        t.eff = t.value / (t.mins / 60)
+        tasks[#tasks + 1] = t
+      end
+    end
   end
 end

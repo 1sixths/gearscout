@@ -1,0 +1,424 @@
+-- GearScout extra sources: Great Vault looting, world quest upgrades, tier sets, weekly events,
+-- the Labyrinth, renown gear and fresh-90 catch-up. Hooked in through GS:AddExtraTasks().
+local ADDON, ns = ...
+local GS, D = ns.GS, ns.Data
+local max, min, floor, fmt = math.max, math.min, math.floor, string.format
+
+local function ToAvg(g) return g / D.ilvlSlots end
+local function Eff(t) t.mins = max(1, t.mins or 1); t.eff = (t.value or 0) / (t.mins / 60); return t end
+local function LinkIlvl(link)
+  if not link or not C_Item or not C_Item.GetDetailedItemLevelInfo then return nil end
+  return C_Item.GetDetailedItemLevelInfo(link)
+end
+
+---------------------------------------------------------------------------
+-- Gain of one specific item for the slot it fits
+---------------------------------------------------------------------------
+local EQUIP_SLOTS = {
+  INVTYPE_HEAD = { 1 }, INVTYPE_NECK = { 2 }, INVTYPE_SHOULDER = { 3 }, INVTYPE_CLOAK = { 15 },
+  INVTYPE_CHEST = { 5 }, INVTYPE_ROBE = { 5 }, INVTYPE_WRIST = { 9 }, INVTYPE_HAND = { 10 },
+  INVTYPE_WAIST = { 6 }, INVTYPE_LEGS = { 7 }, INVTYPE_FEET = { 8 }, INVTYPE_FINGER = { 11, 12 },
+  INVTYPE_TRINKET = { 13, 14 }, INVTYPE_WEAPON = { 16 }, INVTYPE_WEAPONMAINHAND = { 16 },
+  INVTYPE_2HWEAPON = { 16 }, INVTYPE_RANGED = { 16 }, INVTYPE_RANGEDRIGHT = { 16 },
+  INVTYPE_WEAPONOFFHAND = { 17 }, INVTYPE_SHIELD = { 17 }, INVTYPE_HOLDABLE = { 17 },
+}
+local ARMOR_FOR_CLASS = {
+  WARRIOR = 4, PALADIN = 4, DEATHKNIGHT = 4, HUNTER = 3, SHAMAN = 3, EVOKER = 3,
+  ROGUE = 2, DRUID = 2, MONK = 2, DEMONHUNTER = 2, MAGE = 1, PRIEST = 1, WARLOCK = 1,
+}
+
+function GS:EquippedIlvl(inv)
+  local link = GetInventoryItemLink("player", inv)
+  return LinkIlvl(link) or (link and 0) or (self.avg - 30)
+end
+
+-- Returns gain (summed ilvl, 2H counts double), slot name; nil if the item doesn't fit you.
+function GS:ItemSlotGain(link)
+  if not link then return nil end
+  local _, _, _, equipLoc, _, classID, subclassID = C_Item.GetItemInfoInstant(link)
+  local slots = equipLoc and EQUIP_SLOTS[equipLoc]
+  if not slots then return nil end
+  if classID == 4 and equipLoc ~= "INVTYPE_CLOAK" and subclassID and subclassID >= 1 and subclassID <= 4 then
+    local _, class = UnitClass("player")
+    if ARMOR_FOR_CLASS[class] and ARMOR_FOR_CLASS[class] ~= subclassID then return nil end
+  end
+  local ilvl = LinkIlvl(link)
+  if not ilvl then return nil end
+  local cur
+  for _, inv in ipairs(slots) do
+    local c = self:EquippedIlvl(inv)
+    if not cur or c < cur then cur = c end
+  end
+  local weight = equipLoc == "INVTYPE_2HWEAPON" and 2 or 1
+  local name = (self.SLOT_NAME and self.SLOT_NAME[slots[1]]) or equipLoc
+  if #slots == 2 then name = (slots[1] == 11) and "Ring" or "Trinket" end
+  return max(0, ilvl - (cur or 0)) * weight, name, ilvl, classID == 2
+end
+
+---------------------------------------------------------------------------
+-- Great Vault waiting to be opened
+---------------------------------------------------------------------------
+local function RowType(key)
+  local E = Enum and Enum.WeeklyRewardChestThresholdType
+  if key == "raid" then return E and E.Raid or 3 end
+  if key == "dungeon" then return E and E.Activities or 1 end
+  return E and E.World or 6
+end
+
+function GS:AddVaultLootTask(tasks)
+  local W = C_WeeklyRewards
+  if not (W and W.HasAvailableRewards and W.HasAvailableRewards()) then return end
+  local best, bestName, steps, ilvls = 0, nil, {}, {}
+  for _, key in ipairs({ "raid", "dungeon", "world" }) do
+    for _, a in ipairs(W.GetActivities(RowType(key)) or {}) do
+      for _, r in ipairs(a.rewards or {}) do
+        local link = r.itemDBID and W.GetItemHyperlink and W.GetItemHyperlink(r.itemDBID)
+        if link then
+          local g, slot, ilvl = self:ItemSlotGain(link)
+          ilvls[#ilvls + 1] = ilvl
+          if g then
+            local name = link:match("%[(.-)%]") or slot
+            steps[#steps + 1] = fmt("%s %s %d (+%d)", slot or "", name, ilvl or 0, g)
+            if g > best then best, bestName = g, name end
+          end
+        end
+      end
+    end
+  end
+  table.sort(steps, function(a, b) return (tonumber(a:match("%+(%d+)%)$")) or 0) > (tonumber(b:match("%+(%d+)%)$")) or 0) end)
+  tasks[#tasks + 1] = Eff({
+    id = "vault_loot", cat = "vault", title = "Open your Great Vault", mins = 2, solo = true,
+    value = max(ToAvg(best), 0.5), steps = steps,
+    detail = bestName and fmt("Best pick by item level: %s (+%d).", bestName, best)
+      or "Rewards are waiting. Pick the biggest upgrade for you.",
+  })
+end
+
+---------------------------------------------------------------------------
+-- World quest upgrades
+---------------------------------------------------------------------------
+local wqPending = false
+
+function GS:WorldQuestMaps()
+  local maps = {}
+  if not C_Map then return maps end
+  local id = C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+  local info = id and C_Map.GetMapInfo(id)
+  local cont = Enum and Enum.UIMapType and Enum.UIMapType.Continent or 2
+  local zone = Enum and Enum.UIMapType and Enum.UIMapType.Zone or 3
+  while info and info.mapType and info.mapType > cont and info.parentMapID and info.parentMapID > 0 do
+    id = info.parentMapID
+    info = C_Map.GetMapInfo(id)
+  end
+  if info and info.mapType == cont then
+    for _, c in ipairs(C_Map.GetMapChildrenInfo(id, zone, true) or {}) do maps[c.mapID] = c.name end
+  end
+  for _, extra in ipairs(D.worldQuestMaps or {}) do
+    local mi = C_Map.GetMapInfo(extra)
+    maps[extra] = maps[extra] or (mi and mi.name) or "?"
+  end
+  return maps
+end
+
+function GS:AddWorldQuestTasks(tasks)
+  if not C_TaskQuest or not C_QuestLog then return end
+  local getQuests = C_TaskQuest.GetQuestsOnMap or C_TaskQuest.GetQuestsForPlayerByMapID
+  if not getQuests then return end
+  local seen, found, waiting = {}, {}, false
+  for mapID, mapName in pairs(self:WorldQuestMaps()) do
+    local ok, list = pcall(getQuests, mapID)
+    for _, q in ipairs(ok and list or {}) do
+      local qid = q.questID or q.questId
+      if qid and not seen[qid] and C_QuestLog.IsWorldQuest and C_QuestLog.IsWorldQuest(qid) then
+        seen[qid] = true
+        if HaveQuestRewardData and not HaveQuestRewardData(qid) then
+          waiting = true
+          if C_TaskQuest.RequestPreloadRewardData then C_TaskQuest.RequestPreloadRewardData(qid) end
+        else
+          for i = 1, (GetNumQuestLogRewards and GetNumQuestLogRewards(qid) or 0) do
+            local link = GetQuestLogItemLink and GetQuestLogItemLink("reward", i, qid)
+            local g, slot, ilvl, isWeapon = self:ItemSlotGain(link)
+            if g and g > 0 then
+              local title = (C_TaskQuest.GetQuestInfoByQuestID and C_TaskQuest.GetQuestInfoByQuestID(qid))
+                or (C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(qid)) or ("Quest " .. qid)
+              found[#found + 1] = { qid = qid, title = title, zone = mapName, slot = slot, ilvl = ilvl, gain = g,
+                weapon = isWeapon, item = link:match("%[(.-)%]") }
+            end
+          end
+        end
+      end
+    end
+  end
+  if waiting and not wqPending then
+    wqPending = true
+    C_Timer.After(3, function() wqPending = false; if ns.UI and ns.UI.Refresh then ns.UI:Refresh() end end)
+  end
+  table.sort(found, function(a, b) return a.gain > b.gain end)
+  local wm, own = self:TimeOf("wq", D.worldQuestMins or 6)
+  for i = 1, min(8, #found) do
+    local f = found[i]
+    tasks[#tasks + 1] = Eff({
+      id = "wq_" .. f.qid, cat = "loot", solo = true, mins = wm, timingNote = own and "your avg" or nil,
+      title = fmt("World quest: %s (%s %d)", f.title, f.slot or "?", f.ilvl or 0),
+      value = ToAvg(f.gain),
+      detail = fmt("%s. Rewards %s: +%d over your %s.%s", f.zone or "?", f.item or "an item", f.gain, f.slot or "slot",
+        f.weapon and " Check the weapon type suits your spec." or ""),
+    })
+  end
+end
+
+---------------------------------------------------------------------------
+-- Tier set
+---------------------------------------------------------------------------
+function GS:TierState()
+  local T = D.tier
+  if not T or not T.tokenSlots then return nil end
+  local floorIlvl = T.minIlvl or 266
+  local sets, slotSet, slotIlvl = {}, {}, {}
+  for inv in pairs(T.tokenSlots) do
+    local link = GetInventoryItemLink("player", inv)
+    local ilvl = LinkIlvl(link) or 0
+    local setID = link and select(16, C_Item.GetItemInfo(link))
+    slotIlvl[inv] = ilvl
+    if setID and setID > 0 and ilvl >= floorIlvl then
+      slotSet[inv] = setID
+      sets[setID] = (sets[setID] or 0) + 1
+    end
+  end
+  local setID, have = nil, 0
+  for id, c in pairs(sets) do if c > have then setID, have = id, c end end
+  local missing = {}
+  for inv in pairs(T.tokenSlots) do
+    if not setID or slotSet[inv] ~= setID then missing[#missing + 1] = inv end
+  end
+  table.sort(missing)
+  local b = T.setBonusIlvlEquiv or { [2] = 4, [4] = 10 }
+  local per = 0
+  if have < 2 then per = (b[2] or 0) / (2 - have)
+  elseif have < 4 then per = ((b[4] or 0) - (b[2] or 0)) / (4 - have) end
+  return { have = have, missing = missing, perPiece = per, slotIlvl = slotIlvl }
+end
+
+function GS:AddTierTasks(tasks)
+  local T, st = D.tier, self:TierState()
+  if not st then return end
+  self.tier = st
+  local SN = self.SLOT_NAME or {}
+  local names = {}
+  for _, inv in ipairs(st.missing) do names[#names + 1] = SN[inv] or tostring(inv) end
+  if #st.missing == 0 or st.perPiece <= 0 then return end
+  -- Catalyst: turn a non-set piece you already wear into tier.
+  local cat = T.catalyst or {}
+  local id = cat.currencyID or (cat.currencyName and self:CurrencyID(cat.currencyName))
+  local info = id and C_CurrencyInfo.GetCurrencyInfo(id)
+  local charges = info and info.quantity or 0
+  if charges > 0 then
+    local steps = {}
+    for _, inv in ipairs(st.missing) do
+      if (st.slotIlvl[inv] or 0) >= (cat.minIlvl or 279) then
+        steps[#steps + 1] = fmt("%s (%d) -> tier", SN[inv] or inv, st.slotIlvl[inv])
+      end
+    end
+    if #steps > 0 then
+      tasks[#tasks + 1] = Eff({
+        id = "tier_catalyst", cat = "vault", solo = true, mins = 3, steps = steps,
+        title = fmt("Catalyst: make tier (%d charge%s)", charges, charges == 1 and "" or "s"),
+        value = ToAvg(0) + st.perPiece * min(charges, #steps),
+        detail = fmt("You have %d/4 tier. Convert %s at the Catalyst in Silvermoon.", st.have, steps[1]),
+        notes = { "Set bonus value is a setting-style estimate (" .. st.perPiece .. " avg ilvl per piece toward the next bonus)." },
+      })
+    end
+  end
+  -- Info row: which slots and where they drop.
+  local srcs = {}
+  for _, inv in ipairs(st.missing) do
+    local bosses = T.bosses and T.bosses[inv]
+    if bosses and #bosses > 0 then srcs[#srcs + 1] = fmt("%s: %s", SN[inv] or inv, table.concat(bosses, " / ")) end
+  end
+  tasks[#tasks + 1] = {
+    id = "tier_info", cat = "blocked", solo = true, mins = 1, value = 0, eff = 0, steps = srcs,
+    title = fmt("Tier set: %d/4 — missing %s", min(st.have, 4), table.concat(names, ", ")),
+    detail = "Tokens drop from the raid bosses listed; the Great Vault raid row and Catalyst charges also give tier.",
+  }
+end
+
+-- Raid tasks mention tokens for your missing tier slots.
+function GS:AnnotateTier(tasks)
+  local st, T = self.tier, D.tier
+  if not st or not T or not T.bosses then return end
+  local wanted = {}
+  for _, inv in ipairs(st.missing) do
+    for _, boss in ipairs(T.bosses[inv] or {}) do
+      wanted[boss] = wanted[boss] or {}
+      table.insert(wanted[boss], (self.SLOT_NAME or {})[inv] or inv)
+    end
+  end
+  local list = {}
+  for boss, slots in pairs(wanted) do list[#list + 1] = fmt("%s (%s)", boss, table.concat(slots, ", ")) end
+  if #list == 0 then return end
+  table.sort(list)
+  for _, t in ipairs(tasks) do
+    if t.id and t.id:match("^raid_") and not t.hidden then
+      t.notes = t.notes or {}
+      table.insert(t.notes, "Your missing tier drops from: " .. table.concat(list, "; "))
+    end
+  end
+end
+
+---------------------------------------------------------------------------
+-- Weekly events, Labyrinth, renown, catch-up
+---------------------------------------------------------------------------
+local function AnyFlagged(ids)
+  if not ids or not C_QuestLog or not C_QuestLog.IsQuestFlaggedCompleted then return false end
+  for _, id in ipairs(ids) do if C_QuestLog.IsQuestFlaggedCompleted(id) then return true end end
+  return false
+end
+
+-- Avg-ilvl value of one Coffer Key Shard (a key = one Bountiful Delve's loot).
+function GS:ShardValue()
+  local tier = self:BestDelveTier(true)
+  local loot = self:IlvlOf("delve_" .. tier.tier, tier.loot)
+  return ToAvg(self:ItemGain(loot)) / D.keys.shardsPerKey
+end
+
+local function RewardValue(self, gearIlvl, shards, crests)
+  local v, parts = 0, {}
+  if gearIlvl and gearIlvl > 0 then
+    local g = ToAvg(self:ItemGain(gearIlvl))
+    v = v + g
+    if g > 0 then parts[#parts + 1] = fmt("gear %d", gearIlvl) end
+  end
+  if shards and shards > 0 and self.keys and self.keys.shardRoom > 0 then
+    v = v + min(shards, self.keys.shardRoom) * self:ShardValue()
+    parts[#parts + 1] = fmt("%d key shards", shards)
+  end
+  if crests and crests.crest and crests.amount and self.CrestGain then
+    local g = self:CrestGain(crests.crest, crests.amount)
+    if g > 0 then v = v + ToAvg(g); parts[#parts + 1] = fmt("%d %s crests", crests.amount, crests.crest) end
+  end
+  return v, parts
+end
+
+function GS:AddEventTasks(tasks)
+  -- Only the first two pinnacle caches each week hold gear: share that chance across the
+  -- events still open this week instead of counting it once per event.
+  local open = 0
+  for _, e in ipairs(D.events or {}) do
+    if e.gear and e.gear.firstTwoOnly and not AnyFlagged(e.questIDs) then open = open + 1 end
+  end
+  local gearLeft = self:WeeklyLeft("caches", 2)
+  local share = open > 0 and min(1, gearLeft / open) or 0
+  for _, e in ipairs(D.events or {}) do
+    local id = "event_" .. (e.key or e.label)
+    local t = { id = id, cat = "loot", title = e.label, mins = e.mins or 20, solo = not e.group, approx = e.approx }
+    if AnyFlagged(e.questIDs) then
+      t.hidden, t.reason, t.value, t.detail = true, "Done this week.", 0, "Done this week."
+      t.eff = 0
+      tasks[#tasks + 1] = t
+    else
+      local gear = e.gear and e.gear.ilvl
+      local gl, learned = self:IlvlOf(id, gear)
+      local cacheGear = e.gear and e.gear.firstTwoOnly
+      local m, own = self:TimeOf(id, t.mins)
+      t.mins, t.timingNote, t.learned = m, own and "your avg" or nil, learned
+      local v, parts = RewardValue(self, (not cacheGear) and gl or nil, e.shards, e.crests)
+      if cacheGear and gl and share > 0 then
+        local g = ToAvg(self:ItemGain(gl)) * share
+        if g > 0 then
+          v = v + g
+          table.insert(parts, 1, fmt("gear %d (first %d caches/week: %d left)", gl, 2, gearLeft))
+        end
+      end
+      t.value = v
+      t.detail = fmt("%s%s%s", e.zone and (e.zone .. ". ") or "",
+        #parts > 0 and ("Rewards " .. table.concat(parts, ", ") .. ".") or "Rewards not modelled yet.",
+        e.other and (" " .. e.other) or "")
+      tasks[#tasks + 1] = Eff(t)
+    end
+  end
+end
+
+function GS:AddLabyrinthTask(tasks)
+  local L = D.labyrinth
+  if not L or not L.label then return end
+  local loot = L.loot
+  if type(loot) == "table" then
+    local best
+    for _, v in pairs(loot.perTier or loot) do if type(v) == "number" and (not best or v > best) then best = v end end
+    loot = best
+  end
+  local gl, learned = self:IlvlOf("labyrinth", loot)
+  local m, own = self:TimeOf("labyrinth", L.mins or 45)
+  local v, parts = RewardValue(self, gl, 0, L.crests)
+  tasks[#tasks + 1] = Eff({
+    id = "labyrinth", cat = "loot", title = L.label, mins = m, solo = true, approx = L.approx and not learned,
+    learned = learned, timingNote = own and "your avg" or nil, value = v,
+    detail = fmt("%s%s%s", L.zone and (L.zone .. ". ") or "",
+      #parts > 0 and ("Rewards " .. table.concat(parts, ", ") .. ".") or "Rewards not modelled yet.",
+      L.note and (" " .. L.note) or ""),
+  })
+end
+
+function GS:AddRenownTasks(tasks)
+  local SN = self.SLOT_NAME or {}
+  for i, r in ipairs(D.renownGear or {}) do
+    if r.ilvl and r.invSlot then
+      local cur = self:EquippedIlvl(r.invSlot)
+      local g = max(0, r.ilvl - cur)
+      local have
+      if r.factionID and C_MajorFactions and C_MajorFactions.GetMajorFactionData then
+        local fd = C_MajorFactions.GetMajorFactionData(r.factionID)
+        have = fd and fd.renownLevel
+      end
+      if g > 0 and (not have or have >= (r.renown or 0)) then
+        tasks[#tasks + 1] = Eff({
+          id = "renown_" .. i, cat = "loot", solo = true, mins = 5, value = ToAvg(g),
+          title = fmt("Renown gear: %s %d (%s)", SN[r.invSlot] or "item", r.ilvl, r.faction or "?"),
+          detail = fmt("%s at Renown %d%s.", r.faction or "Faction", r.renown or 0,
+            have and "" or " (if you've reached it)"),
+        })
+      end
+    end
+  end
+end
+
+function GS:AddCatchUpTasks(tasks)
+  if not self:IsFresh() then return end
+  for i, c in ipairs(D.catchUp or {}) do
+    if c.ilvl then
+      local g = ToAvg(self:ItemGain(c.ilvl))
+      if g > 0 then
+        tasks[#tasks + 1] = Eff({
+          id = "catchup_" .. i, cat = "loot", solo = true, mins = c.mins or 15, value = g, approx = true,
+          title = "Catch-up: " .. (c.label or "gear"), detail = c.how or "",
+        })
+      end
+    end
+  end
+end
+
+---------------------------------------------------------------------------
+function GS:AddExtraTasks(tasks)
+  local function Try(f)
+    local ok, err = pcall(f, self, tasks)
+    if not ok and self.db and self.db.debug then print("|cffff6060GearScout:|r " .. tostring(err)) end
+  end
+  Try(self.AddVaultLootTask)
+  Try(self.AddWorldQuestTasks)
+  Try(self.AddTierTasks)
+  Try(self.AddEventTasks)
+  Try(self.AddLabyrinthTask)
+  Try(self.AddRenownTasks)
+  Try(self.AddCatchUpTasks)
+  if self.AddCrestTradeTasks then Try(self.AddCrestTradeTasks) end
+end
+
+-- World quest list changes as reward data loads.
+local ev = CreateFrame("Frame")
+ev:RegisterEvent("QUEST_LOG_UPDATE")
+local pend
+ev:SetScript("OnEvent", function()
+  if pend then return end
+  pend = true
+  C_Timer.After(2, function() pend = false; if ns.UI and ns.UI.Refresh then ns.UI:Refresh() end end)
+end)

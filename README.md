@@ -1,4 +1,4 @@
-# GearScout by Sixths (v0.3.0) — weekly ilvl planner for WoW Midnight
+# GearScout by Sixths (v0.4.0) — weekly ilvl planner for WoW Midnight
 
 Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Manual: copy the `GearScout` folder into `World of Warcraft/_retail_/Interface/AddOns/`, then type `/gsc`.
 
@@ -10,6 +10,16 @@ Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Ma
 - Sorts: Recommended (vault goals first, then best per hour), Time, Biggest upgrade, Upgrade/hour.
 - "Minutes I have today" + **Plan it** stars (★) the best set of tasks that fits your time.
 - Bountiful Delves fold in getting a Coffer Key first when you don't have one, using the fastest shard source.
+
+## New in v0.4
+- Completion is detected automatically (Prey by quest name, reward chests/caches when opened, delves, dungeons, M+, raid bosses). No Done button; Skip has Undo, right-click restores.
+- Learns real item levels from your loot and real run/queue times from your play ("your avg").
+- World quest upgrades: lists active world quests whose reward beats that slot.
+- Weekly events (Vaults of Atal'Utek, Purging the Vaults, Soiree, Abundance, Haranir, Stormarion, Amani Abyss, Special Assignments, Apex Cache), Labyrinth of Kindo'jan, renown gear, catch-up for fresh 90s.
+- Crest upgrades list the exact items; unusable crests suggest trading up. "Open your Great Vault" task.
+- Tier set: pieces/4, missing slots, which bosses drop them, Catalyst charges.
+- Plan tracker is resizable (drag the corner); taller shows more upcoming tasks.
+- `/gsc learned`, `/gsc weekly`.
 
 ## New in v0.3
 - Minimap button (on by default; checkbox in the planner). Left-click: planner. Right-click: plan tracker.

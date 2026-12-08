@@ -1,0 +1,172 @@
+local ADDON, ns = ...
+ns.Data = ns.Data or {}
+
+-- Midnight Season 2 (12.1.x) weekly events / tier / renown / catch-up data. Compiled 2026-12-07.
+-- Sources: warcraft.wiki.gg, Method.gg, Icy Veins, Blizzard news. Wowhead pages were unreachable
+-- from the research tool (empty responses), so quest IDs come only from warcraft.wiki.gg pages
+-- (which embed Wowhead/WoWDB links) or from Wowhead URLs surfaced in search results.
+-- nil / {} = not found. approx = true means a value is estimated or a source was ambiguous.
+-- mins = typical minutes including travel (my estimates, tune in game).
+-- Common caches: pinnacle caches hold ~1,800 gold, 100 Voidlight Marl, Coffer Key Shards, and
+-- 20 Veteran Mistcrest; the first two earned each week also hold a Veteran-track piece.
+-- Source: https://warcraft.wiki.gg/wiki/Apex_Cache , https://warcraft.wiki.gg/wiki/Victorious_Stormarion_Pinnacle_Cache
+
+local PINNACLE_NOTE = "Pinnacle cache: first two earned each week contain 1 Veteran-track item."
+
+ns.Data.events = {
+  -- Vaults of Atal'Utek (Coiled Isle). Warleader Abdumati weekly = "Purging the Vaults" (own entry below).
+  -- Ancient Foe: one of Congealed Malice / Susarikk / Khu'tulak spawns per week; must be killed within 10 min.
+  -- Source: https://warcraft.wiki.gg/wiki/Temple_Patrol
+  { key = "vaults", label = "Vaults of Atal'Utek", zone = "Coiled Isle", mins = 25, group = true,
+    questIDs = {}, -- no weekly quest ID found for the Ancient Foe kill itself
+    cacheItemIDs = {}, cacheNames = { "Venom-Drenched Sack" },
+    gear = { ilvl = 279, note = "Venom-Drenched Sack (Ancient Foe) has Veteran-track gear; ilvl not stated by source (Veteran 1/6 = 279). First weekly kill also drops a Venom-Cursed Fragment (2 fragments = Champion-track piece, counts for Great Vault and tier 4pc per Method).", firstTwoOnly = false },
+    shards = 0, crests = { crest = "champion", amount = 10 },
+    other = "200 Corrosive Coins + Corrosive Soul + Venom-Cursed Fragment (first kill of the week).", approx = true,
+    source = "https://warcraft.wiki.gg/wiki/Temple_Patrol" },
+
+  -- Purging the Vaults: quest 95520 (warcraft.wiki.gg), weekly meta quest, level 90, counts as Tier 7 World Activity.
+  -- Source: https://warcraft.wiki.gg/wiki/Purging_the_Vaults
+  { key = "purging", label = "Purging the Vaults", zone = "Coiled Isle", mins = 20, group = false,
+    questIDs = { 95520 },
+    cacheItemIDs = {}, cacheNames = {},
+    gear = { ilvl = nil, note = "No gear directly. Trovehunter's Bounty map: Hidden Trove in a Tier 8+ Delve can give Hero-track (305) gear.", firstTwoOnly = false },
+    shards = 125, crests = nil,
+    other = "Trovehunter's Bounty, 2 Corrosive Soul; counts as a Tier 7 World Activity for the Great Vault. Suggested group of 3 (not required).", approx = false,
+    source = "https://warcraft.wiki.gg/wiki/Purging_the_Vaults" },
+
+  -- Saltheril's Soiree: weekly "Fortify the Runestones: <faction>" -> Surplus Bag of Party Favors (pinnacle cache).
+  -- Quest IDs 90573 Magisters, 90574 Blood Knights, 90575 Farstriders, 90576 Shades of the Row (Wowhead URLs from search).
+  -- Source: https://warcraft.wiki.gg/wiki/Fortify_the_Runestones:_Magisters , https://warcraft.wiki.gg/wiki/Saltheril%27s_Soiree
+  { key = "soiree", label = "Saltheril's Soiree", zone = "Eversong Woods", mins = 20, group = false,
+    questIDs = { 90573, 90574, 90575, 90576 },
+    cacheItemIDs = {}, cacheNames = { "Surplus Bag of Party Favors" },
+    gear = { ilvl = 279, note = PINNACLE_NOTE .. " Veteran ilvl not stated by source (Veteran 1/6 = 279).", firstTwoOnly = true },
+    shards = nil, crests = { crest = "veteran", amount = 20 },
+    other = "Wiki types the Fortify quest Weekly Group (5) though the event is public; also Favor of the Court (3 Saltheril's Favor). Renown 9 Silvermoon Court helm quest.", approx = true,
+    source = "https://warcraft.wiki.gg/wiki/Fortify_the_Runestones:_Magisters" },
+
+  -- Abundance: weekly "Abundant Offerings" (wiki) / "Weekly: Abundance" (Icy Veins, 20,000 points) -> Overflowing Abundant Satchel + Pinnacle Cache.
+  -- Quest ID not found. Source: https://warcraft.wiki.gg/wiki/Abundance , https://www.icy-veins.com/wow/midnight-world-events-guide
+  { key = "abundance", label = "Abundance", zone = "Zul'Aman (Loaknit Den; cave rotates zones every 8h)", mins = 15, group = false,
+    questIDs = {},
+    cacheItemIDs = {}, cacheNames = { "Overflowing Abundant Satchel" },
+    gear = { ilvl = 279, note = PINNACLE_NOTE .. " Veteran ilvl not stated by source.", firstTwoOnly = true },
+    shards = nil, crests = { crest = "veteran", amount = 20 },
+    other = "3-minute loot run; 1,000 Amani Tribe rep. Repeatable for Unalloyed Abundance vendor currency.", approx = true,
+    source = "https://warcraft.wiki.gg/wiki/Abundance" },
+
+  -- Legends of the Haranir: weekly "Lost Legends" (Icy Veins) -> Avid Learner's Supply Pack (Midnight Weekly Cache) + Pinnacle Cache (wiki).
+  -- Account-wide lockout: one participation per week (2026-03-05 hotfix).
+  -- Quest ID 93932 "Legendary Prosperity" (Hara'ti renown 8 belt quest, weekly per Icy Veins) is the closest known ID; unconfirmed as the event completion flag.
+  -- Source: https://warcraft.wiki.gg/wiki/Legends_of_the_Haranir , https://www.icy-veins.com/wow/news/players-are-doing-world-events-for-champion-gear-in-midnight/
+  { key = "haranir", label = "Legends of the Haranir", zone = "Harandar", mins = 15, group = false,
+    questIDs = {}, -- 93932 (renown belt quest) unconfirmed as the weekly flag; left out
+    cacheItemIDs = {}, cacheNames = { "Avid Learner's Supply Pack", "Pinnacle Cache" },
+    gear = { ilvl = 279, note = PINNACLE_NOTE .. " Veteran ilvl not stated by source.", firstTwoOnly = true },
+    shards = nil, crests = { crest = "veteran", amount = 20 },
+    other = "Short relic scenario; 1,000 Hara'ti rep and a decor item. Renown 8 belt quest (Champion 1/6).", approx = true,
+    source = "https://warcraft.wiki.gg/wiki/Legends_of_the_Haranir" },
+
+  -- Stormarion Assault (Voidstorm): runs every 30 min; 5 min setup + 3 waves. Weekly -> Victorious Stormarion Pinnacle Cache.
+  -- Quest 93892 ("Midnight: Stormarion Assault", part of the Unity Against the Void meta; rewards Apex Cache per wiki) is the only ID found. Low confidence.
+  -- Source: https://warcraft.wiki.gg/wiki/Victorious_Stormarion_Pinnacle_Cache , https://warcraft.wiki.gg/wiki/Midnight:_Stormarion_Assault
+  { key = "stormarion", label = "Stormarion Assault", zone = "Voidstorm", mins = 15, group = false,
+    questIDs = {}, -- 93892 may not be the pinnacle-cache weekly; left out
+    cacheItemIDs = {}, cacheNames = { "Victorious Stormarion Pinnacle Cache" },
+    gear = { ilvl = 279, note = PINNACLE_NOTE .. " Veteran ilvl not stated by source.", firstTwoOnly = true },
+    shards = nil, crests = { crest = "veteran", amount = 20 },
+    other = "Contents also: 5 Stormarion Core, mount/pet chances. Repeatable event; Singularity renown 7 trinket quest.", approx = true,
+    source = "https://warcraft.wiki.gg/wiki/Victorious_Stormarion_Pinnacle_Cache" },
+
+  -- Amani Abyss: no dedicated page or quest data retrievable (wiki page fetch failed; Icy Veins lists only "Abyss Anglers").
+  -- Source: https://warcraft.wiki.gg/wiki/Midnight_Season_2
+  { key = "amaniabyss", label = "Amani Abyss", zone = "Zul'Aman", mins = 15, group = false,
+    questIDs = {},
+    cacheItemIDs = {}, cacheNames = {},
+    gear = { ilvl = nil, note = "Rewards not verified; listed as a Season 2 weekly activity on the wiki.", firstTwoOnly = true },
+    shards = nil, crests = nil,
+    other = "Unverified. Icy Veins' Zul'Aman coast event is Abyss Anglers (Angler Pearls).", approx = true,
+    source = "https://warcraft.wiki.gg/wiki/Midnight_Season_2" },
+
+  -- Special Assignments: complete 3 WQs in a zone -> unlock 1-2 Special Assignments, reward Fabled Veteran's Cache
+  -- (Coiled Isle: Fabled Coiled Isle Veteran's Cache). Quest IDs / item IDs not found.
+  -- Source: https://warcraft.wiki.gg/wiki/Special_Assignments
+  { key = "special", label = "Special Assignments", zone = "Per zone (Eversong, Zul'Aman, Harandar, Voidstorm, Coiled Isle)", mins = 25, group = false,
+    questIDs = {},
+    cacheItemIDs = {}, cacheNames = { "Fabled Veteran's Cache", "Fabled Coiled Isle Veteran's Cache" },
+    gear = { ilvl = 279, note = "Pinnacle cache rule applies (first two per week have Veteran gear). Ilvl not stated.", firstTwoOnly = true },
+    shards = nil, crests = { crest = "veteran", amount = 20 },
+    other = "Need 3 other world quests in the zone first. Only the cache rewards are listed.", approx = true,
+    source = "https://warcraft.wiki.gg/wiki/Special_Assignments" },
+
+  -- Apex Cache: meta weekly cache from "Unity Against the Void" (Lady Liadrin, Silvermoon). Added 12.0.1.
+  -- Contents: ~1,800 gold (rare ~18,000), 100 Voidlight Marl, Coffer Key Shards, 20 Veteran Mistcrest, 1/8 Veteran gear (first two caches each week).
+  -- Source: https://warcraft.wiki.gg/wiki/Apex_Cache
+  { key = "apex", label = "Apex Cache (weekly meta)", zone = "Silvermoon City (turn-in)", mins = 5, group = false,
+    questIDs = {},
+    cacheItemIDs = {}, cacheNames = { "Apex Cache" },
+    gear = { ilvl = 279, note = "Shown as a Veteran-gear chance for the first two caches each week; ilvl not stated.", firstTwoOnly = true },
+    shards = nil, crests = { crest = "veteran", amount = 20 },
+    other = "Meta quest: complete the week's world activities, then turn in. 100 Voidlight Marl, ~1,800 gold.", approx = true,
+    source = "https://warcraft.wiki.gg/wiki/Apex_Cache" },
+}
+
+-- Labyrinth of Kindo'jan: 12.1.5 mega-delve, 9 chambers, final Nemesis Kindo'jan. Source notes conflict (see below).
+-- Source: https://warcraft.wiki.gg/wiki/Labyrinth_of_Kindo%27jan , https://www.method.gg/guides/the-labyrinth-of-kindojan-delve-guide-wow-midnight ,
+--         https://www.icy-veins.com/wow/labyrinth-of-kindojan-delve-guide
+ns.Data.labyrinth = {
+  label = "Labyrinth of Kindo'jan",
+  zone = "Eversong Woods (SE, near Zul'Aman border; quest starts at Tokka's Landing, Coiled Isle)",
+  mins = 30,
+  loot = { -- Delve tiers 1-11 recommended ilvl; loot assumed to follow normal Bountiful delve table (not directly confirmed).
+    perTier = { [8] = 295, [11] = 295 }, note = "Bountiful Coffers use delve loot by tier; 3 Heroic Soul Fragments = random Hero 2/6 (308) delve piece; 3 Mythical Soul Fragments = Myth-track armor pick (Venerated Loa Armament); vendor Wah'du sells Myth 2/6 (321) for 3 Mythical Soul Fragments.",
+    fragmentHero = 308, vendorMyth = 321 },
+  vault = { counts = true, ilvl = nil, note = "Counts toward World vault row. Wiki: each chamber counts as its own delve; Method: 3 rooms = 1 delve, 9 rooms = 3 delves. Icy Veins: 3 chambers = 1 vault slot." },
+  crests = nil, -- no crest rewards found
+  keyRequired = true, -- Bountiful Coffer Keys open the coffers; entry itself needs no key (wiki)
+  weekly = nil, -- lockout unknown; Mythical Soul Fragment quests suspected weekly (unconfirmed)
+  note = "Players 1-5; solo Tier 11 possible. Recommended ilvl by tier (Method): T1 170 ... T8 296, T11 309.",
+  approx = true,
+  source = "https://warcraft.wiki.gg/wiki/Labyrinth_of_Kindo%27jan",
+}
+
+-- Tier 36 (Venomous Abyss). Source: https://warcraft.wiki.gg/wiki/The_Venomous_Abyss , https://warcraft.wiki.gg/wiki/Tier_36
+-- Catalyst: https://warcraft.wiki.gg/wiki/Venomblight_Manaflux
+ns.Data.tier = {
+  setBonusIlvlEquiv = { [2] = 4, [4] = 10 },
+  tokenSlots = { [1] = "head", [3] = "shoulder", [5] = "chest", [7] = "legs", [10] = "hands" },
+  bosses = {
+    [1]  = { "The Twin Fangs" },
+    [3]  = { "The Lost Explorers" },
+    [5]  = { "Vashnik the Malignant" },
+    [7]  = { "Sszorak" },
+    [10] = { "Entombed Sentinels" },
+  },
+  omni = { boss = "Ula'tek", item = "Slumbering Coil Curio", note = "Any slot; hand in to Kirana in Silvermoon. Unique; ilvl follows difficulty killed on." },
+  catalyst = { currencyName = "Venomblight Manaflux", currencyID = 3465,
+    note = "Accumulates 1 per two weeks (max 8); more drops (M+, Tidebound Grotto/Venomous Abyss bosses, Bountiful Delves, rated PvP) after the Catalyst Unbound feat." },
+  setItemSetIDs = nil,
+  source = "https://warcraft.wiki.gg/wiki/The_Venomous_Abyss",
+}
+
+-- Renown gear. Champion-track 1/6 per Method/Icy Veins; Icy Veins tooltip text says il246 (stale, pre-Season 2). ilvl 292 = Champion 1/6 in Season 2 (derived, approx).
+-- Source: https://www.method.gg/guides/how-to-gear-fast-and-reach-item-level-335-in-wow-midnight-season-2 , https://www.icy-veins.com/wow/news/players-are-doing-world-events-for-champion-gear-in-midnight/
+ns.Data.renownGear = {
+  { faction = "Zul'jarra's Forces",  renown = 9, invSlot = 9,  track = "Champion", ilvl = 292, approx = true },
+  { faction = "Amani Tribe",         renown = 9, invSlot = 2,  track = "Champion", ilvl = 292, approx = true },
+  { faction = "Silvermoon Court",    renown = 9, invSlot = 1,  track = "Champion", ilvl = 292, approx = true },
+  { faction = "Hara'ti",             renown = 8, invSlot = 6,  track = "Champion", ilvl = 292, approx = true },
+  { faction = "The Singularity",     renown = 7, invSlot = 13, track = "Champion", ilvl = 292, approx = true },
+}
+
+-- Queue requirements. Source: https://warcraft.wiki.gg/wiki/Midnight_Season_2
+ns.Data.queueRequirements = { lfrIlvl = 276, heroicDungeonIlvl = 266, m0Ilvl = nil }
+
+-- Catch-up gear for a fresh 90. World quest reward ilvl for Season 2 was not found in any source.
+-- Source: https://www.method.gg/guides/gear-item-level-from-raid-bosses-and-mythic-dungeons-in-wow-midnight-season-2 ,
+--         https://www.method.gg/guides/how-to-gear-fast-and-reach-item-level-335-in-wow-midnight-season-2 , https://warcraft.wiki.gg/wiki/Midnight_Season_2
+ns.Data.catchUp = {
+  { label = "Cache of Void-Touched Armaments", ilvl = 279, how = "Maren Silverwing, Silvermoon: 500 Field Accolades = random Veteran item, 750 = chosen slot.", mins = 20 },
+  { label = "Trovehunter's Bounty delve", ilvl = 305, how = "Purging the Vaults weekly; Tier 8+ Delve gives one Hero-track item (305+).", mins = 15 },
+}

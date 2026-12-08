@@ -255,6 +255,12 @@ function UI:GetRow(i)
     GameTooltip:AddLine(t.title, 1, 1, 1)
     GameTooltip:AddLine(t.detail, 0.8, 0.8, 0.8, true)
     if t.hidden and t.reason then GameTooltip:AddLine("Hidden: " .. t.reason, 1, 0.6, 0.3, true) end
+    if type(t.steps) == "table" and #t.steps > 0 then
+      GameTooltip:AddLine("Steps:", 1, 0.82, 0)
+      for i, s in ipairs(t.steps) do GameTooltip:AddLine(i .. ". " .. s, 1, 1, 1, true) end
+    end
+    if t.learned then GameTooltip:AddLine("Item level learned from your loot", 0.5, 1, 0.5, true) end
+    if t.timingNote then GameTooltip:AddLine("Time from your own runs", 0.5, 1, 0.5, true) end
     if t.crestPart then
       GameTooltip:AddLine(fmt("Crest share of value: +%.2f avg ilvl", t.crestPart), 0.4, 0.8, 1)
     end
@@ -267,9 +273,22 @@ function UI:GetRow(i)
     end
     for _, n in ipairs(t.notes or {}) do GameTooltip:AddLine(n, 1, 0.82, 0, true) end
     if t.approx then GameTooltip:AddLine("Item levels approximate — verify in game.", 1, 0.4, 0.4, true) end
+    if not t.hidden then GameTooltip:AddLine("Right-click: skip / restore", 0.6, 0.6, 0.6) end
     GameTooltip:Show()
   end)
   r:SetScript("OnLeave", GameTooltip_Hide)
+  r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  r:SetScript("OnClick", function(row, button)
+    local t = row.task
+    if button ~= "RightButton" or not t or t.hidden then return end
+    if t.skipped then
+      if GS.TaskUnskip then GS:TaskUnskip(t.id) end
+    elseif GS.TaskSkip then
+      GS:TaskSkip(t.id)
+    end
+    UI:Refresh()
+    GameTooltip:Hide()
+  end)
 
   self.rows[i] = r
   return r
@@ -284,14 +303,17 @@ function UI:Refresh()
   GS:Sort(tasks, db.sort)
   -- stable partition: hidden tasks go last regardless of sort mode
   do
-    local vis, hid = {}, {}
+    local vis, skp, hid = {}, {}, {}
     for _, t in ipairs(tasks) do
       if t.hidden then
         if db.showHidden then hid[#hid + 1] = t end
+      elseif t.skipped then
+        skp[#skp + 1] = t
       else
         vis[#vis + 1] = t
       end
     end
+    for _, t in ipairs(skp) do vis[#vis + 1] = t end
     for _, t in ipairs(hid) do vis[#vis + 1] = t end
     tasks = vis
   end
@@ -321,6 +343,13 @@ function UI:Refresh()
       r.time:SetText("|cff808080" .. MinsText(t.mins) .. "|r")
       r.gain:SetText("|cff808080—|r")
       r.eff:SetText("|cff808080—|r")
+      r.bg:Hide()
+    elseif t.skipped then
+      r.title:SetText("|cff808080" .. t.title .. " (skipped)|r")
+      r.detail:SetText(t.detail or "")
+      r.time:SetText("|cff808080" .. MinsText(t.mins) .. "|r")
+      r.gain:SetText("|cff808080" .. (t.value > 0 and fmt("+%.2f", t.value) or "—") .. "|r")
+      r.eff:SetText("|cff808080" .. (t.value > 0 and fmt("%.2f", t.eff) or "—") .. "|r")
       r.bg:Hide()
     else
       r.title:SetText(star .. (CAT_COLOR[t.cat] or "") .. t.title .. "|r")
@@ -400,7 +429,7 @@ SlashCmdList.GEARSCOUT = function(msg)
     print("|cffffd100GearScout:|r ilvl slack " .. (db.ilvlSlack or "default"))
   elseif cmd == "resetweek" then
     GS:ResetProgress()
-    print("|cffffd100GearScout:|r cleared this week's Done/Skip marks")
+    print("|cffffd100GearScout:|r cleared this week's progress and skip marks")
   elseif cmd == "key" then
     db.maxKey = (arg == "auto") and nil or tonumber(arg)
     print("|cffffd100GearScout:|r max key " .. (db.maxKey or "auto"))
@@ -419,7 +448,7 @@ SlashCmdList.GEARSCOUT = function(msg)
     print("  /gsc tracker — toggle the plan tracker   /gsc trackerreset — reset its scale and position")
     print("  /gsc minimap — toggle the minimap button")
     print("  /gsc solo — toggle solo-only   /gsc time <minutes> — today's budget")
-    print("  /gsc slack <n> — suggest content n ilvls below its usual level   /gsc resetweek — clear Done/Skip")
+    print("  /gsc slack <n> — suggest content n ilvls below its usual level   /gsc resetweek — clear progress/skips")
     print("  /gsc log — toggle discovery log   /gsc dumplog   /gsc weekly — this week's Prey/cache counts")
     return
   else

@@ -3,15 +3,17 @@
 ## Notes: Weekly item-level planner by Sixths: what to do this week, sorted by time, upgrade size, or upgrade per hour.
 ## X-Website: https://github.com/1sixths/gearscout
 ## Author: Sixths
-## Version: 0.3.0
+## Version: 0.4.0
 ## SavedVariables: GearScoutDB
 ## AddonCompartmentFunc: GearScout_OnAddonCompartmentClick
 ## IconTexture: Interface\Icons\INV_Misc_Spyglass_03
 
 Data.lua
+EventsData.lua
 CrestData.lua
 Core.lua
 Crests.lua
+Sources.lua
 Tracker.lua
 UI.lua
 Minimap.lua

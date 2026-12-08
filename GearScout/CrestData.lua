@@ -105,4 +105,9 @@ ns.Data.crests = {
     "Veteran crests can be converted to Champion at 3:1 after Veteran gear is 295 in every slot; Vaskarn in Silvermoon exchanges 10 higher-tier crests for 1 lower-tier bundle (warcraft.wiki.gg, Icy Veins).",
     "Uncapped extras: Nemesis boss Azta'rec gives 30 Hero (and 30 Myth in week 2); Tier 11 delve Gilded Stash gives Hero/Myth crests up to 4 per week.",
   },
+  -- Trading unusable lower crests up (warcraft.wiki.gg Veteran_Mistcrest; 3:1 once Veteran gear is maxed). approx.
+  tradeUp = {
+    veteran = { to = "champion", ratio = 3, approx = true,
+      note = "Veteran crests convert 3:1 into Champion once your Veteran gear is fully upgraded." },
+  },
 }
