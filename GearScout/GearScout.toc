@@ -1,0 +1,15 @@
+## Interface: 120107, 120105, 120100
+## Title: GearScout
+## Notes: Weekly item-level planner by Sixths: what to do this week, sorted by time, upgrade size, or upgrade per hour.
+## X-Website: https://github.com/1sixths/gearscout
+## Author: Sixths
+## Version: 0.2.1
+## SavedVariables: GearScoutDB
+
+Data.lua
+CrestData.lua
+Core.lua
+Crests.lua
+Tracker.lua
+UI.lua
+Version.lua
