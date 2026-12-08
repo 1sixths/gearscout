@@ -20,7 +20,7 @@ ns.Tracker = Tracker
 
 local time, floor, fmt = time, math.floor, string.format
 
-local LOG_CAP = 400
+local LOG_CAP = 1000
 local SNAP_THROTTLE = 2
 local DEFAULT_LIMIT = 2
 local WINDOW_SECONDS = 4        -- forward window after a container opens
@@ -270,6 +270,7 @@ function Tracker:SetLogging(on)
   else
     questSnap = nil
   end
+  if ns.UI and ns.UI.logCheck then ns.UI.logCheck:SetChecked(GearScoutDB.logging) end
 end
 
 function Tracker:AddLog(kind, text)
@@ -600,6 +601,7 @@ local function ExpireWindow(win)
 end
 
 function Tracker:OpenWindow(source, name)
+  if self:IsLogging() then self:ScheduleSnapshot() end
   if not ready then return end
   self:CheckReset()
   self:AddLog("container", fmt("%s opened (%s)", source, name or "?"))
@@ -1029,11 +1031,8 @@ f:SetScript("OnEvent", function(_, event, ...)
     Tracker:OnQuestTurnedIn(questID)
   elseif event == "CHAT_MSG_LOOT" then
     Tracker:OnLoot((...))
-  elseif event == "LOOT_CLOSED" then
-    Tracker:ScheduleSnapshot()
   elseif event == "BAG_UPDATE_DELAYED" then
-    Tracker:ScanBags()
-    Tracker:ScheduleSnapshot()
+    Tracker:ScanBags() -- full quest snapshot only after turn-ins / container opens (lighter)
   elseif event == "SCENARIO_COMPLETED" or event == "LFG_COMPLETION_REWARD" then
     Tracker:CompleteActivity()
   elseif event == "CHALLENGE_MODE_START" then

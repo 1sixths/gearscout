@@ -209,7 +209,26 @@ function UI:Create()
 
   f.footer = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   f.footer:SetPoint("BOTTOMLEFT", 14, 12)
-  f.footer:SetPoint("BOTTOMRIGHT", -14, 12)
+  f.footer:SetPoint("BOTTOMRIGHT", -150, 12)
+
+  -- Testing log: same setting as /gsc log, saved between sessions.
+  local lg = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
+  lg:SetSize(22, 22)
+  lg:SetPoint("BOTTOMRIGHT", -112, 6)
+  lg:SetScript("OnClick", function(c)
+    if ns.Tracker and ns.Tracker.SetLogging then ns.Tracker:SetLogging(c:GetChecked() and true or false) end
+  end)
+  lg:SetScript("OnEnter", function(b)
+    GameTooltip:SetOwner(b, "ANCHOR_TOPRIGHT")
+    GameTooltip:AddLine("Testing log", 1, 1, 1)
+    GameTooltip:AddLine("Records quests and loot so Sam can improve GearScout. Safe to leave on; it stays on until you untick it. Send it with Sixths Scout Helper, option 4.", 0.8, 0.8, 0.8, true)
+    GameTooltip:Show()
+  end)
+  lg:SetScript("OnLeave", GameTooltip_Hide)
+  local lgText = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  lgText:SetPoint("LEFT", lg, "RIGHT", 1, 0)
+  lgText:SetText("Testing log")
+  self.logCheck = lg
   f.footer:SetJustifyH("LEFT")
 
   f:SetScript("OnShow", function() UI:Refresh() end)
@@ -323,6 +342,9 @@ function UI:Refresh()
   self.soloCheck:SetChecked(db.soloOnly)
   self.minimapCheck:SetChecked(not db.minimap.hide)
   self.hiddenCheck:SetChecked(db.showHidden)
+  if self.logCheck then
+    self.logCheck:SetChecked(ns.Tracker and ns.Tracker.IsLogging and ns.Tracker:IsLogging() or false)
+  end
   do
     local opts, valid = self:RoleOptions(), false
     for _, o in ipairs(opts) do if o == db.dungeonRole then valid = true end end
