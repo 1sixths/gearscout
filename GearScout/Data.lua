@@ -9,7 +9,15 @@ local ADDON, ns = ...
 
 ns.Data = {
   season = "Midnight Season 2 (12.1.x)",
-  ilvlSlots = 16, -- slots that make up average item level (2H weapons count twice)
+  ilvlSlots = 16,
+  ilvlSlack = 5, -- content is suggested from (minIlvl - slack); /gsc slack <n> to change
+
+  -- Queue / group-forming minutes added on top of run time, by the role you'll play there.
+  -- finder = Dungeon Finder / Raid Finder queue; premade = forming a group in the Group Finder.
+  queueMins = {
+    finder  = { TANK = 2, HEALER = 3, DAMAGER = 12 },
+    premade = { TANK = 3, HEALER = 4, DAMAGER = 12 },
+  }, -- slots that make up average item level (2H weapons count twice)
 
   -- Fallback Great Vault thresholds if the API returns nothing (raid / dungeons / world)
   vaultThresholds = { raid = { 2, 4, 6 }, dungeon = { 1, 4, 8 }, world = { 2, 4, 8 } },
@@ -48,21 +56,22 @@ ns.Data = {
   },
 
   dungeons = {
-    { key = "heroic", label = "Heroic dungeon", loot = 279, vault = 292, minIlvl = 260, mins = 25,
-      drops = 0.8, group = true, approx = true },
-    { key = "m0", label = "Mythic 0 dungeon", loot = 292, vault = 302, minIlvl = 280, mins = 30,
-      drops = 0.8, group = true, note = "Daily lockout per dungeon." },
+    { key = "heroic", label = "Heroic dungeon (random queue)", loot = 279, vault = 292, minIlvl = 260, mins = 18,
+      queue = "finder", drops = 0.8, group = true, approx = true },
+    { key = "m0", label = "Mythic 0 dungeon", loot = 292, vault = 302, minIlvl = 280, mins = 22,
+      queue = "premade", drops = 0.8, group = true, note = "Daily lockout per dungeon. Needs a premade group." },
   },
 
   -- Mythic+ (end-of-run loot / vault). Group forming time included in mins.
   keystoneDrops = 0.4,
+  keystoneQueue = "premade", -- keystone mins below exclude group forming
   keystones = {
-    { level = 2,  loot = 295, vault = 305, minIlvl = 288, mins = 35 },
-    { level = 4,  loot = 298, vault = 308, minIlvl = 294, mins = 36 },
-    { level = 6,  loot = 302, vault = 311, minIlvl = 300, mins = 38 },
-    { level = 7,  loot = 302, vault = 315, minIlvl = 303, mins = 38 },
-    { level = 8,  loot = 305, vault = 315, minIlvl = 306, mins = 40 },
-    { level = 10, loot = 308, vault = 318, minIlvl = 312, mins = 42,
+    { level = 2,  loot = 295, vault = 305, minIlvl = 288, mins = 25 },
+    { level = 4,  loot = 298, vault = 308, minIlvl = 294, mins = 26 },
+    { level = 6,  loot = 302, vault = 311, minIlvl = 300, mins = 28 },
+    { level = 7,  loot = 302, vault = 315, minIlvl = 303, mins = 28 },
+    { level = 8,  loot = 305, vault = 315, minIlvl = 306, mins = 30 },
+    { level = 10, loot = 308, vault = 318, minIlvl = 312, mins = 32,
       note = "+10 and higher also awards an Ascendant Venomstone." },
   },
 
@@ -71,9 +80,9 @@ ns.Data = {
     bosses = 8,
     bossTier = { 1, 2, 2, 3, 3, 3, 4, 4 }, -- which loot column each boss uses
     difficulties = {
-      { key = "lfr",    label = "Raid Finder", diffID = 17, minIlvl = 276, loot = { 279, 282, 285, 289 }, vault = 285, minsPerBoss = 15, drops = 0.2, approxVault = true },
-      { key = "normal", label = "Normal raid", diffID = 14, minIlvl = 288, loot = { 292, 295, 298, 302 }, vault = 298, minsPerBoss = 20, drops = 0.2, approxVault = true },
-      { key = "heroic", label = "Heroic raid", diffID = 15, minIlvl = 302, loot = { 305, 308, 311, 315 }, vault = 311, minsPerBoss = 25, drops = 0.2, approxVault = true },
+      { key = "lfr",    label = "Raid Finder", diffID = 17, minIlvl = 276, loot = { 279, 282, 285, 289 }, vault = 285, minsPerBoss = 9, queue = "finder", queueShare = 0.5, drops = 0.2, approxVault = true },
+      { key = "normal", label = "Normal raid", diffID = 14, minIlvl = 288, loot = { 292, 295, 298, 302 }, vault = 298, minsPerBoss = 17, queue = "premade", queueShare = 0.25, drops = 0.2, approxVault = true },
+      { key = "heroic", label = "Heroic raid", diffID = 15, minIlvl = 302, loot = { 305, 308, 311, 315 }, vault = 311, minsPerBoss = 22, queue = "premade", queueShare = 0.25, drops = 0.2, approxVault = true },
       { key = "mythic", label = "Mythic raid", diffID = 16, minIlvl = 316, loot = { 318, 321, 324, 344 }, vault = 324, minsPerBoss = 30, drops = 0.2, approxVault = true },
     },
   },

@@ -16,6 +16,8 @@ local DEFAULTS = {
   maxKey = nil,         -- nil = auto from item level
   raidMax = nil,        -- nil = auto; or "none" | "lfr" | "normal" | "heroic" | "mythic"
   currencyIDs = {},
+  dungeonRole = "auto",
+  showHidden = false,
 }
 
 function GS:InitDB()
@@ -207,12 +209,52 @@ end
 ---------------------------------------------------------------------------
 -- Capability
 ---------------------------------------------------------------------------
+-- Suggested once you're within `slack` item levels of the comfortable ilvl.
+function GS:Ok(minIlvl)
+  local slack = self.db.ilvlSlack or D.ilvlSlack or 0
+  return self.avg >= (minIlvl or 0) - slack
+end
+
+local ROLE_LABEL = { TANK = "Tank", HEALER = "Healer", DAMAGER = "DPS" }
+GS.ROLE_LABEL = ROLE_LABEL
+
+function GS:AvailableRoles()
+  local have, out = {}, {}
+  local n = GetNumSpecializations and GetNumSpecializations() or 0
+  for i = 1, n do
+    local role = select(5, GetSpecializationInfo(i))
+    if role then have[role] = true end
+  end
+  for _, r in ipairs({ "TANK", "HEALER", "DAMAGER" }) do if have[r] then out[#out + 1] = r end end
+  if #out == 0 then out[1] = "DAMAGER" end
+  return out
+end
+
+-- Role you'll queue as for group content: the saved choice, or your current spec's role.
+function GS:DungeonRole()
+  local r = self.db.dungeonRole
+  if r and r ~= "auto" then return r end
+  local spec = GetSpecialization and GetSpecialization()
+  local role = spec and GetSpecializationRole and GetSpecializationRole(spec)
+  return role or "DAMAGER"
+end
+
+function GS:QueueMins(kind, share)
+  if not kind then return 0 end
+  local q = D.queueMins[kind]
+  return ((q and q[self:DungeonRole()]) or 0) * (share or 1)
+end
+
+function GS:DungeonMins(d) return d.mins + self:QueueMins(d.queue) end
+function GS:KeyMins(k) return k.mins + self:QueueMins(D.keystoneQueue) end
+function GS:BossMins(diff) return diff.minsPerBoss + self:QueueMins(diff.queue, diff.queueShare) end
+
 function GS:MaxKey()
   if self.db.soloOnly then return nil end
   if self.db.maxKey then return self.db.maxKey end
   local best
   for _, k in ipairs(D.keystones) do
-    if self.avg >= k.minIlvl then best = k.level end
+    if self:Ok(k.minIlvl) then best = k.level end
   end
   return best
 end
@@ -222,13 +264,13 @@ local RAID_ORDER = { none = 0, lfr = 1, normal = 2, heroic = 3, mythic = 4 }
 function GS:RaidAllowed(diff, index)
   if self.db.soloOnly then return false end
   if self.db.raidMax then return index <= (RAID_ORDER[self.db.raidMax] or 0) end
-  return self.avg >= diff.minIlvl
+  return self:Ok(diff.minIlvl)
 end
 
 function GS:BestDelveTier(capAt8)
   local best = D.delves[1]
   for _, t in ipairs(D.delves) do
-    if self.avg >= t.minIlvl and (not capAt8 or t.tier <= 8) then best = t end
+    if self:Ok(t.minIlvl) and (not capAt8 or t.tier <= 8) then best = t end
   end
   return best
 end
@@ -282,7 +324,7 @@ function GS:AddDelveTasks(tasks)
     })
   end
   local t11 = D.delves[#D.delves]
-  if self.avg >= t11.minIlvl and t11.note then
+  if self:Ok(t11.minIlvl) and t11.note then
     tasks[#tasks].notes = tasks[#tasks].notes or {}
     table.insert(tasks[#tasks].notes, t11.note)
   end
@@ -290,7 +332,7 @@ end
 
 function GS:AddPreyTasks(tasks)
   for _, p in ipairs(D.prey) do
-    if self.avg >= p.minIlvl then
+    if self:Ok(p.minIlvl) then
       local left = self:WeeklyLeft("prey_" .. p.key, p.lootLimit)
       Add(tasks, {
         id = "prey_" .. p.key, cat = "loot", title = p.label, mins = p.mins, solo = true,
@@ -305,15 +347,30 @@ function GS:AddPreyTasks(tasks)
   end
 end
 
+local function Hidden(tasks, t, reason)
+  t.hidden, t.reason, t.detail, t.value, t.mins = true, reason, reason, 0, t.mins or 1
+  t.eff = 0
+  tasks[#tasks + 1] = t
+end
+GS.AddHidden = Hidden
+
+function GS:RoleNote(kind)
+  if not kind then return "" end
+  return fmt(" Queue as %s: ~%d min.", ROLE_LABEL[self:DungeonRole()] or "DPS", floor(self:QueueMins(kind) + 0.5))
+end
+
 function GS:AddDungeonTasks(tasks)
   if self.db.soloOnly then return end
   for _, d in ipairs(D.dungeons) do
-    if self.avg >= d.minIlvl then
+    if not self:Ok(d.minIlvl) then
+      Hidden(tasks, { id = "dng_" .. d.key, cat = "loot", title = d.label, mins = self:DungeonMins(d) },
+        fmt("Usually needs ilvl %d+ (you're %.0f).", d.minIlvl, self.avg))
+    else
       Add(tasks, {
-        id = "dng_" .. d.key, cat = "loot", title = d.label, mins = d.mins, src = { kind = d.key },
+        id = "dng_" .. d.key, cat = "loot", title = d.label, mins = self:DungeonMins(d), src = { kind = d.key },
         value = ToAvg(d.drops * self:ItemGain(d.loot)),
-        detail = fmt("Loot %d. Counts for Dungeon vault (%d).%s", d.loot, d.vault,
-          d.note and (" " .. d.note) or ""),
+        detail = fmt("Loot %d. Counts for Dungeon vault (%d).%s%s", d.loot, d.vault,
+          self:RoleNote(d.queue), d.note and (" " .. d.note) or ""),
         approx = d.approx,
       })
     end
@@ -324,30 +381,41 @@ function GS:AddDungeonTasks(tasks)
     for _, k in ipairs(D.keystones) do if k.level <= mk then key = k end end
     if key then
       Add(tasks, {
-        id = "mplus", cat = "loot", title = fmt("Mythic+ %d", key.level), mins = key.mins,
+        id = "mplus", cat = "loot", title = fmt("Mythic+ %d", key.level), mins = self:KeyMins(key),
         src = { kind = "keystone", id = key.level },
         value = ToAvg(D.keystoneDrops * self:ItemGain(key.loot)),
-        detail = fmt("End-of-run loot %d. Vault %d.", key.loot, key.vault),
+        detail = fmt("End-of-run loot %d. Vault %d.%s", key.loot, key.vault, self:RoleNote(D.keystoneQueue)),
         notes = key.note and { key.note } or nil,
       })
     end
+  else
+    local k = D.keystones[1]
+    Hidden(tasks, { id = "mplus", cat = "loot", title = fmt("Mythic+ %d", k.level), mins = self:KeyMins(k) },
+      fmt("Usually needs ilvl %d+ (you're %.0f). /gsc key %d to show it anyway.", k.minIlvl, self.avg, k.level))
   end
 end
 
 function GS:AddRaidTasks(tasks)
+  local shownNext = false
   for i, diff in ipairs(D.raid.difficulties) do
-    if self:RaidAllowed(diff, i) then
+    if not self:RaidAllowed(diff, i) then
+      if not shownNext and not self.db.soloOnly and not self.db.raidMax then
+        shownNext = true
+        Hidden(tasks, { id = "raid_" .. diff.key, cat = "loot", title = diff.label .. ": next boss",
+          mins = self:BossMins(diff) }, fmt("Usually needs ilvl %d+ (you're %.0f).", diff.minIlvl, self.avg))
+      end
+    else
       local killed = self:RaidKills(diff.diffID)
       if killed < D.raid.bosses then
         local tier = D.raid.bossTier[killed + 1]
         local ilvl = diff.loot[tier]
         Add(tasks, {
           id = "raid_" .. diff.key, cat = "loot", title = diff.label .. ": next boss",
-          mins = diff.minsPerBoss, value = ToAvg(diff.drops * self:ItemGain(ilvl)),
+          mins = self:BossMins(diff), value = ToAvg(diff.drops * self:ItemGain(ilvl)),
           src = { kind = "raid", id = diff.key },
           count = D.raid.bosses - killed,
-          detail = fmt("Boss %d of %d drops %d. %d left this lockout.", killed + 1, D.raid.bosses, ilvl,
-            D.raid.bosses - killed),
+          detail = fmt("Boss %d of %d drops %d. %d left this lockout.%s", killed + 1, D.raid.bosses, ilvl,
+            D.raid.bosses - killed, diff.queue == "finder" and self:RoleNote("finder") or ""),
         })
       end
     end
@@ -381,36 +449,36 @@ function GS:VaultOptions(key)
         loot = t.loot, drops = 1, lootLimit = self.keys.available }
     end
     for _, p in ipairs(D.prey) do
-      if self.avg >= p.minIlvl then
+      if self:Ok(p.minIlvl) then
         opts[#opts + 1] = { label = p.label, vault = p.vault, mins = p.mins, solo = true,
           loot = p.loot, drops = 1, lootLimit = self:WeeklyLeft("prey_" .. p.key, p.lootLimit),
           src = { kind = "prey", id = p.key } }
       end
     end
     local rs
-    for _, r in ipairs(D.ritualSites) do if self.avg >= r.minIlvl then rs = r end end
+    for _, r in ipairs(D.ritualSites) do if self:Ok(r.minIlvl) then rs = r end end
     if rs then
       opts[#opts + 1] = { label = fmt("Ritual Site T%d", rs.tier), vault = rs.vault, mins = rs.mins,
         solo = true, approx = rs.approx, src = { kind = "ritual", id = rs.tier } }
     end
   elseif key == "dungeon" and not self.db.soloOnly then
     for _, d in ipairs(D.dungeons) do
-      if self.avg >= d.minIlvl then
-        opts[#opts + 1] = { label = d.label, vault = d.vault, mins = d.mins, loot = d.loot, drops = d.drops,
+      if self:Ok(d.minIlvl) then
+        opts[#opts + 1] = { label = d.label, vault = d.vault, mins = self:DungeonMins(d), loot = d.loot, drops = d.drops,
           approx = d.approx, src = { kind = d.key } }
       end
     end
     local mk = self:MaxKey()
     for _, k in ipairs(D.keystones) do
       if mk and k.level <= mk then
-        opts[#opts + 1] = { label = fmt("Mythic+ %d", k.level), vault = k.vault, mins = k.mins,
+        opts[#opts + 1] = { label = fmt("Mythic+ %d", k.level), vault = k.vault, mins = self:KeyMins(k),
           loot = k.loot, drops = D.keystoneDrops, src = { kind = "keystone", id = k.level } }
       end
     end
   elseif key == "raid" then
     for i, diff in ipairs(D.raid.difficulties) do
       if self:RaidAllowed(diff, i) then
-        opts[#opts + 1] = { label = diff.label .. " bosses", vault = diff.vault, mins = diff.minsPerBoss,
+        opts[#opts + 1] = { label = diff.label .. " bosses", vault = diff.vault, mins = self:BossMins(diff),
           loot = diff.loot[2], drops = diff.drops, approx = diff.approxVault, src = { kind = "raid", id = diff.key } }
       end
     end
@@ -524,20 +592,49 @@ function GS:BuildTasks()
   self:AddCacheTasks(tasks)
   if self.AddSpendCrestTask then self:AddSpendCrestTask(tasks) end
   for _, t in ipairs(tasks) do
-    if not t.crestApplied and self.ApplyCrests then self:ApplyCrests(t); t.crestApplied = true end
+    if not t.hidden and not t.crestApplied and self.ApplyCrests then self:ApplyCrests(t); t.crestApplied = true end
   end
   if self.db.soloOnly then
     local solo = {}
     for _, t in ipairs(tasks) do if t.solo then solo[#solo + 1] = t end end
     tasks = solo
   end
-  -- hide tasks that can't improve anything
-  local shown = {}
+  -- tasks that can't improve anything are hidden (shown greyed with a reason if asked)
+  local shown, showHidden = {}, self.db.showHidden
   for _, t in ipairs(tasks) do
-    if t.value > 0.005 or t.cat == "blocked" then shown[#shown + 1] = t end
+    if not t.hidden and t.value <= 0.005 and t.cat ~= "blocked" then
+      t.hidden = true
+      t.reason = t.cat == "vault" and "No vault upgrade for your current gear."
+        or "No upgrade for your current gear (loot and crests are at or below what you wear)."
+    end
+    local done = self:ProgressCount(t.id)
+    if not t.hidden and done > 0 and (t.group or done >= (t.count or 1)) then
+      t.hidden, t.reason = true, "Marked done this week (plan tracker)."
+    end
+    if not t.hidden or showHidden then shown[#shown + 1] = t end
   end
   return shown
 end
+
+---------------------------------------------------------------------------
+-- Weekly progress from the plan tracker (Done / Skip)
+---------------------------------------------------------------------------
+function GS:Progress()
+  local db = self.db
+  db.progress = db.progress or { resetAt = 0, done = {}, skip = {} }
+  local p = db.progress
+  local now = time()
+  if p.resetAt == 0 or now >= p.resetAt then
+    p.done, p.skip = {}, {}
+    local secs = C_DateAndTime and C_DateAndTime.GetSecondsUntilWeeklyReset and C_DateAndTime.GetSecondsUntilWeeklyReset()
+    p.resetAt = secs and (now + secs) or 0
+  end
+  return p
+end
+function GS:ProgressCount(id) return (id and self:Progress().done[id]) or 0 end
+function GS:TaskDone(id) local p = self:Progress(); p.done[id] = (p.done[id] or 0) + 1 end
+function GS:TaskSkip(id) self:Progress().skip[id] = true end
+function GS:ResetProgress() self.db.progress = nil end
 
 ---------------------------------------------------------------------------
 -- Sorting and session planning
@@ -575,16 +672,20 @@ function GS:Plan(tasks, budget)
   for i, t in ipairs(tasks) do order[i] = t; t.planned = nil end
   table.sort(order, self.SORTS.efficiency)
   local left, usedGroup, total, gain = budget, {}, 0, 0
+  local prog = self:Progress()
+  self.planOrder = {}
   for _, t in ipairs(order) do
-    if t.cat ~= "blocked" and t.value > 0 and not (t.group and usedGroup[t.group]) then
+    if t.cat ~= "blocked" and not t.hidden and t.value > 0 and not prog.skip[t.id]
+      and not (t.group and usedGroup[t.group]) then
       local times = 0
-      local maxTimes = t.group and 1 or (t.count or 1)
+      local maxTimes = t.group and 1 or max(0, (t.count or 1) - (prog.done[t.id] or 0))
       while times < maxTimes and t.mins <= left do
         times = times + 1
         left = left - t.mins
       end
       if times > 0 then
         t.planned = times
+        self.planOrder[#self.planOrder + 1] = { task = t, times = times }
         if t.group then usedGroup[t.group] = true end
         total = total + times * t.mins
         gain = gain + times * t.value
@@ -595,7 +696,7 @@ function GS:Plan(tasks, budget)
   local spare, filler = budget - total, {}
   for _, t in ipairs(tasks) do
     t.filler = nil
-    if t.cat ~= "vault" and (t.crestPart or 0) > 0 and (t.planned or 0) < (t.count or 1) then
+    if t.cat ~= "vault" and not t.hidden and (t.crestPart or 0) > 0 and (t.planned or 0) < (t.count or 1) then
       filler[#filler + 1] = t
     end
   end

@@ -6,7 +6,7 @@ local fmt = string.format
 local UI = {}
 ns.UI = UI
 
-local W, H, ROW_H = 620, 500, 38
+local W, H, ROW_H = 620, 530, 38
 local COL_TIME, COL_GAIN, COL_EFF = -150, -88, -16
 
 local SORT_BUTTONS = {
@@ -19,6 +19,36 @@ local SORT_BUTTONS = {
 local CAT_COLOR = {
   vault = "|cffa335ee", prereq = "|cffffd100", loot = "|cffffffff", blocked = "|cff808080",
 }
+
+local ROLE_LABEL = { TANK = "Tank", HEALER = "Healer", DAMAGER = "DPS" }
+
+-- Ensure the UI-owned SavedVariables keys exist (safe to call repeatedly).
+function UI:EnsureDefaults()
+  local db = GS.db
+  if not db then return end
+  if type(db.minimap) ~= "table" then db.minimap = { hide = false, angle = 220 } end
+  if db.minimap.hide == nil then db.minimap.hide = false end
+  if db.minimap.angle == nil then db.minimap.angle = 220 end
+  if db.showHidden == nil then db.showHidden = false end
+  if db.dungeonRole == nil then db.dungeonRole = "auto" end
+end
+
+-- Options for the dungeon-role cycle button: auto first, then each role the class can fill.
+function UI:RoleOptions()
+  local opts = { "auto" }
+  if GS.AvailableRoles then
+    local ok, roles = pcall(GS.AvailableRoles, GS)
+    if ok and type(roles) == "table" then
+      for _, r in ipairs(roles) do opts[#opts + 1] = r end
+    end
+  end
+  return opts
+end
+
+local function RoleText(role)
+  if role == "auto" or not ROLE_LABEL[role] then return "Auto (current spec)" end
+  return ROLE_LABEL[role]
+end
 
 local function MinsText(m)
   m = math.floor(m + 0.5)
@@ -102,10 +132,64 @@ function UI:Create()
   soloText:SetText("Solo content only")
   self.soloCheck = solo
 
+  -- second control row: minimap, hidden tasks, dungeon role, tracker
+  local function Check(text, x, onClick)
+    local c = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
+    c:SetSize(24, 24)
+    c:SetPoint("TOPLEFT", x, -86)
+    c:SetScript("OnClick", onClick)
+    local fs = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    fs:SetPoint("LEFT", c, "RIGHT", 2, 0)
+    fs:SetText(text)
+    return c, fs
+  end
+  local mm, mmText = Check("Minimap button", 10, function(c)
+    UI:EnsureDefaults()
+    GS.db.minimap.hide = not c:GetChecked()
+    if ns.Minimap and ns.Minimap.Update then ns.Minimap:Update() end
+  end)
+  self.minimapCheck = mm
+  local hid = Check("Show hidden tasks", 128, function(c)
+    GS.db.showHidden = c:GetChecked() and true or false
+    UI:Refresh()
+  end)
+  self.hiddenCheck = hid
+
+  local roleLbl = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  roleLbl:SetPoint("TOPLEFT", 270, -91)
+  roleLbl:SetText("Dungeon role:")
+  local role = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+  role:SetSize(130, 22)
+  role:SetPoint("LEFT", roleLbl, "RIGHT", 6, 0)
+  role:SetScript("OnClick", function()
+    UI:EnsureDefaults()
+    local opts = UI:RoleOptions()
+    local cur = 1
+    for i, o in ipairs(opts) do if o == GS.db.dungeonRole then cur = i end end
+    GS.db.dungeonRole = opts[(cur % #opts) + 1]
+    UI:Refresh()
+  end)
+  role:SetScript("OnEnter", function(b)
+    GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
+    GameTooltip:AddLine("Dungeon role", 1, 1, 1)
+    GameTooltip:AddLine("Click to cycle: Auto, then each role your class can fill.", 0.8, 0.8, 0.8, true)
+    GameTooltip:Show()
+  end)
+  role:SetScript("OnLeave", GameTooltip_Hide)
+  self.roleButton = role
+
+  local trk = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+  trk:SetSize(80, 22)
+  trk:SetPoint("TOPRIGHT", -14, -87)
+  trk:SetText("Tracker")
+  trk:SetScript("OnClick", function()
+    if ns.PlanTracker and ns.PlanTracker.Toggle then ns.PlanTracker:Toggle() end
+  end)
+
   -- column headers
   local function Header(text, xOff, anchor)
     local h = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    h:SetPoint(anchor, f, "TOP" .. anchor, xOff, -90)
+    h:SetPoint(anchor, f, "TOP" .. anchor, xOff, -116)
     h:SetText(text)
     return h
   end
@@ -116,7 +200,7 @@ function UI:Create()
 
   -- scroll list
   local sf = CreateFrame("ScrollFrame", nil, f, "UIPanelScrollFrameTemplate")
-  sf:SetPoint("TOPLEFT", 8, -104)
+  sf:SetPoint("TOPLEFT", 8, -130)
   sf:SetPoint("BOTTOMRIGHT", -30, 34)
   local child = CreateFrame("Frame", nil, sf)
   child:SetSize(W - 40, 10)
@@ -170,6 +254,7 @@ function UI:GetRow(i)
     GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
     GameTooltip:AddLine(t.title, 1, 1, 1)
     GameTooltip:AddLine(t.detail, 0.8, 0.8, 0.8, true)
+    if t.hidden and t.reason then GameTooltip:AddLine("Hidden: " .. t.reason, 1, 0.6, 0.3, true) end
     if t.crestPart then
       GameTooltip:AddLine(fmt("Crest share of value: +%.2f avg ilvl", t.crestPart), 0.4, 0.8, 1)
     end
@@ -193,13 +278,34 @@ end
 function UI:Refresh()
   if not self.frame or not self.frame:IsShown() then return end
   local db = GS.db
+  self:EnsureDefaults()
   local tasks = GS:BuildTasks()
   local planMins, planGain, leftover = GS:Plan(tasks, db.budget)
   GS:Sort(tasks, db.sort)
+  -- stable partition: hidden tasks go last regardless of sort mode
+  do
+    local vis, hid = {}, {}
+    for _, t in ipairs(tasks) do
+      if t.hidden then
+        if db.showHidden then hid[#hid + 1] = t end
+      else
+        vis[#vis + 1] = t
+      end
+    end
+    for _, t in ipairs(hid) do vis[#vis + 1] = t end
+    tasks = vis
+  end
 
   self.frame.title:SetText(fmt("GearScout — %.1f equipped ilvl", GS.avg))
   self.budgetBox:SetText(tostring(db.budget))
   self.soloCheck:SetChecked(db.soloOnly)
+  self.minimapCheck:SetChecked(not db.minimap.hide)
+  self.hiddenCheck:SetChecked(db.showHidden)
+  do
+    local opts, valid = self:RoleOptions(), false
+    for _, o in ipairs(opts) do if o == db.dungeonRole then valid = true end end
+    self.roleButton:SetText(RoleText(valid and db.dungeonRole or "auto"))
+  end
   for _, b in ipairs(self.sortButtons) do
     if b.key == db.sort then b:LockHighlight() else b:UnlockHighlight() end
   end
@@ -207,14 +313,23 @@ function UI:Refresh()
   for i, t in ipairs(tasks) do
     local r = self:GetRow(i)
     r.task = t
-    local star = t.planned and (t.planned > 1 and fmt("|cffffd100★×%d|r ", t.planned) or "|cffffd100★|r ")
+    local star = (not t.hidden) and t.planned and (t.planned > 1 and fmt("|cffffd100★×%d|r ", t.planned) or "|cffffd100★|r ")
       or (t.filler and "|cff66ffcc◆|r ") or ""
-    r.title:SetText(star .. (CAT_COLOR[t.cat] or "") .. t.title .. "|r")
-    r.detail:SetText(t.detail or "")
-    r.time:SetText(MinsText(t.mins))
-    r.gain:SetText(t.value > 0 and fmt("+%.2f", t.value) or "—")
-    r.eff:SetText(t.value > 0 and fmt("%.2f", t.eff) or "—")
-    if t.planned then r.bg:Show() else r.bg:Hide() end
+    if t.hidden then
+      r.title:SetText("|cff808080" .. t.title .. "|r")
+      r.detail:SetText(t.reason or t.detail or "")
+      r.time:SetText("|cff808080" .. MinsText(t.mins) .. "|r")
+      r.gain:SetText("|cff808080—|r")
+      r.eff:SetText("|cff808080—|r")
+      r.bg:Hide()
+    else
+      r.title:SetText(star .. (CAT_COLOR[t.cat] or "") .. t.title .. "|r")
+      r.detail:SetText(t.detail or "")
+      r.time:SetText(MinsText(t.mins))
+      r.gain:SetText(t.value > 0 and fmt("+%.2f", t.value) or "—")
+      r.eff:SetText(t.value > 0 and fmt("%.2f", t.eff) or "—")
+      if t.planned then r.bg:Show() else r.bg:Hide() end
+    end
     r:Show()
   end
   for i = #tasks + 1, #self.rows do self.rows[i]:Hide(); self.rows[i].task = nil end
@@ -226,6 +341,8 @@ function UI:Refresh()
   local extra = (leftover or 0) >= 5 and fmt("  |cff66ffcc◆ %s spare: crest filler|r", MinsText(leftover)) or ""
   self.frame.footer:SetText(fmt("|cffffd100★ Plan:|r %s for +%.2f avg ilvl%s    %s    |cff808080%s|r",
     MinsText(planMins), planGain, extra, keyText, D.season))
+
+  if ns.PlanTracker and ns.PlanTracker.Refresh then ns.PlanTracker:Refresh() end
 end
 
 function UI:Toggle()
@@ -248,6 +365,7 @@ ev:SetScript("OnEvent", function(_, event, arg1)
   if event == "ADDON_LOADED" then
     if arg1 == ADDON then
       GS:InitDB()
+      UI:EnsureDefaults()
       if ns.Tracker and ns.Tracker.Init then ns.Tracker:Init() end
       if RequestRaidInfo then RequestRaidInfo() end
     end
@@ -265,7 +383,25 @@ SlashCmdList.GEARSCOUT = function(msg)
   local cmd, arg = (msg or ""):lower():match("^(%S*)%s*(.-)$")
   local db = GS.db
   if ns.Tracker and ns.Tracker.HandleSlash and ns.Tracker:HandleSlash(cmd, arg) then return end
-  if cmd == "key" then
+  if cmd == "tracker" then
+    if ns.PlanTracker then ns.PlanTracker:Toggle() end
+    return
+  elseif cmd == "trackerreset" then
+    if ns.PlanTracker then ns.PlanTracker:Reset() end
+    print("|cffffd100GearScout:|r plan tracker reset (scale 1, centered)")
+    return
+  elseif cmd == "minimap" then
+    UI:EnsureDefaults()
+    db.minimap.hide = not db.minimap.hide
+    if ns.Minimap and ns.Minimap.Update then ns.Minimap:Update() end
+    print("|cffffd100GearScout:|r minimap button " .. (db.minimap.hide and "hidden" or "shown"))
+  elseif cmd == "slack" then
+    db.ilvlSlack = tonumber(arg)
+    print("|cffffd100GearScout:|r ilvl slack " .. (db.ilvlSlack or "default"))
+  elseif cmd == "resetweek" then
+    GS:ResetProgress()
+    print("|cffffd100GearScout:|r cleared this week's Done/Skip marks")
+  elseif cmd == "key" then
     db.maxKey = (arg == "auto") and nil or tonumber(arg)
     print("|cffffd100GearScout:|r max key " .. (db.maxKey or "auto"))
   elseif cmd == "raid" then
@@ -280,7 +416,10 @@ SlashCmdList.GEARSCOUT = function(msg)
     print("|cffffd100GearScout|r /gsc — toggle window")
     print("  /gsc key <n|auto> — highest Mythic+ level you'll run")
     print("  /gsc raid <none|lfr|normal|heroic|mythic|auto> — highest raid difficulty")
+    print("  /gsc tracker — toggle the plan tracker   /gsc trackerreset — reset its scale and position")
+    print("  /gsc minimap — toggle the minimap button")
     print("  /gsc solo — toggle solo-only   /gsc time <minutes> — today's budget")
+    print("  /gsc slack <n> — suggest content n ilvls below its usual level   /gsc resetweek — clear Done/Skip")
     print("  /gsc log — toggle discovery log   /gsc dumplog   /gsc weekly — this week's Prey/cache counts")
     return
   else
