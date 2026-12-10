@@ -687,7 +687,14 @@ function GS:BuildTasks()
     if not t.hidden and done > 0 and (t.group or done >= (t.count or 1)) then
       t.hidden, t.reason = true, "Marked done this week (plan tracker)."
     end
-    if not t.hidden and self:IsSkipped(t.id) then t.skipped = true end
+    if not t.hidden then
+      local kind = self:SkipKind(t.id)
+      if kind == "never" then
+        t.hidden, t.reason, t.never = true, "You chose: never suggest this (right-click to restore).", true
+      elseif kind then
+        t.skipped, t.skipKind = true, kind
+      end
+    end
     if not t.hidden or showHidden then shown[#shown + 1] = t end
   end
   return shown
@@ -720,9 +727,39 @@ function GS:Progress()
 end
 function GS:ProgressCount(id) return (id and self:Progress().done[id]) or 0 end
 function GS:TaskDone(id) local p = self:Progress(); p.done[id] = (p.done[id] or 0) + 1 end
-function GS:TaskSkip(id) if id then self:Progress().skip[id] = true end end
-function GS:TaskUnskip(id) if id then self:Progress().skip[id] = nil end end
-function GS:IsSkipped(id) return id and self:Progress().skip[id] or false end
+-- Skip kinds: "now" (until you log out; a /reload keeps it), "week" (until the weekly reset),
+-- "never" (until you clear it in settings). TaskSkip(id) with no kind = "now".
+local function CharTable(self, key)
+  local db = self.db
+  db[key] = db[key] or {}
+  local ck = CharKey()
+  db[key][ck] = db[key][ck] or {}
+  return db[key][ck]
+end
+function GS:TaskSkip(id, kind, title)
+  if not id then return end
+  kind = kind or "now"
+  if kind == "week" then self:Progress().skip[id] = true
+  elseif kind == "never" then CharTable(self, "neverByChar")[id] = title or true
+  else CharTable(self, "sessionSkipByChar")[id] = true end
+end
+function GS:TaskUnskip(id)
+  if not id then return end
+  self:Progress().skip[id] = nil
+  CharTable(self, "sessionSkipByChar")[id] = nil
+  CharTable(self, "neverByChar")[id] = nil
+end
+function GS:SkipKind(id)
+  if not id then return nil end
+  if CharTable(self, "neverByChar")[id] then return "never" end
+  if self:Progress().skip[id] then return "week" end
+  if CharTable(self, "sessionSkipByChar")[id] then return "now" end
+end
+function GS:IsSkipped(id) return self:SkipKind(id) ~= nil end
+function GS:NeverList() return CharTable(self, "neverByChar") end
+function GS:ClearNever() local t = CharTable(self, "neverByChar"); for k in pairs(t) do t[k] = nil end end
+-- Called on a fresh login (not a /reload): "Skip for now" ends.
+function GS:ClearSessionSkips() local t = CharTable(self, "sessionSkipByChar"); for k in pairs(t) do t[k] = nil end end
 function GS:ResetProgress()
   self.db.progress = nil
   if self.db.progressByChar then self.db.progressByChar[CharKey()] = nil end
@@ -779,7 +816,7 @@ function GS:Plan(tasks, budget)
   local prog = self:Progress()
   self.planOrder = {}
   for _, t in ipairs(order) do
-    if t.cat ~= "blocked" and not t.hidden and not t.skipped and t.value > 0 and not prog.skip[t.id]
+    if t.cat ~= "blocked" and not t.hidden and not t.skipped and t.value > 0
       and not (t.group and usedGroup[t.group]) then
       local times = 0
       local maxTimes = t.group and 1 or max(0, (t.count or 1) - (prog.done[t.id] or 0))
@@ -862,4 +899,13 @@ function GS:WhyText(t)
   if t.learned then lines[#lines + 1] = "Item level is learned from your loot." end
   if t.approx then lines[#lines + 1] = "Some numbers are estimates." end
   return lines
+end
+
+-- "Skip for now" lasts until you log out: clear it on a fresh login, keep it through /reload.
+do
+  local f = CreateFrame("Frame")
+  f:RegisterEvent("PLAYER_ENTERING_WORLD")
+  f:SetScript("OnEvent", function(_, _, isInitialLogin)
+    if isInitialLogin and GS.db then GS:ClearSessionSkips() end
+  end)
 end

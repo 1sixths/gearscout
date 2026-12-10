@@ -38,9 +38,9 @@ end
 
 local SORT_BUTTONS = {
   { key = "recommended", label = "Recommended" },
-  { key = "time",        label = "Time" },
-  { key = "upgrade",     label = "Biggest upgrade" },
-  { key = "efficiency",  label = "Upgrade per hour" },
+  { key = "time",        label = "Shortest" },
+  { key = "upgrade",     label = "Biggest" },
+  { key = "efficiency",  label = "Per hour" },
 }
 
 local COLS = { eff = -12, gain = -68, time = -126 } -- right edges in "everything" rows
@@ -165,7 +165,11 @@ local function ShowTaskTip(owner, t, noSteps)
   end
   for _, n in ipairs(t.notes or {}) do GameTooltip:AddLine(n, 1, 0.82, 0, true) end
   if t.approx then GameTooltip:AddLine("Item levels approximate - verify in game.", 1, 0.4, 0.4, true) end
-  if not t.hidden then GameTooltip:AddLine("Right-click: skip / restore", 0.6, 0.6, 0.6) end
+  local help = GS.HelpFor and GS:HelpFor(t)
+  if help and help.what and GS.db and GS.db.showTips ~= false then
+    GameTooltip:AddLine("What is this? " .. help.what, 0.6, 0.8, 1, true)
+  end
+  GameTooltip:AddLine("Click: details   Right-click: options", 0.6, 0.6, 0.6)
   GameTooltip:Show()
 end
 
@@ -176,9 +180,9 @@ function UI:UndoAvailable()
   return self.lastSkipId and GS.TaskUnskip and self.lastSkipAt and (GetTime() - self.lastSkipAt) < UNDO_SECS
 end
 
-function UI:SkipTask(t)
+function UI:SkipTask(t, kind)
   if not (t and GS.TaskSkip) then return end
-  GS:TaskSkip(t.id)
+  GS:TaskSkip(t.id, kind, t.title)
   self.lastSkipId, self.lastSkipTitle = t.id, t.title
   local stamp = GetTime()
   self.lastSkipAt = stamp
@@ -286,9 +290,9 @@ local function CreateRow(parent)
     GameTooltip:Hide()
   end)
   r:SetScript("OnClick", function(row, button)
-    if button ~= "RightButton" then return end
-    UI:ToggleSkip(row.task)
     GameTooltip:Hide()
+    if not row.task then return end
+    if button == "RightButton" then UI:TaskMenu(row, row.task) else UI:ShowTaskInfo(row.task) end
   end)
   return r
 end
@@ -313,7 +317,8 @@ local function FillRow(r, t, mode, times)
       prefix = "|cff66ffcc\226\151\134|r "
     end
   end
-  local title = (t.title or "?") .. (t.skipped and not t.hidden and " (skipped)" or "")
+  local skipTxt = t.skipKind == "week" and " (skipped this week)" or " (skipped for now)"
+  local title = (t.title or "?") .. (t.skipped and not t.hidden and skipTxt or "")
   r.title:SetText(prefix .. title)
   S.Color(r.title, grey and GREY or C.text)
 
@@ -533,7 +538,18 @@ function UI:Create()
 
   f.sub = S.Label(f, "r12", C.muted)
   f.sub:SetJustifyH("RIGHT")
-  f.sub:SetPoint("RIGHT", gear, "LEFT", -12, 0)
+  local help = S.Button(f, "?", "ghost", function() UI:ToggleGuide() end, 8)
+  help.autoPad = nil
+  help:SetSize(28, 28)
+  help:SetPoint("RIGHT", gear, "LEFT", -6, 0)
+  help:HookScript("OnEnter", function(b)
+    GameTooltip:SetOwner(b, "ANCHOR_BOTTOMLEFT")
+    GameTooltip:AddLine("How GearScout works", 1, 1, 1)
+    GameTooltip:Show()
+  end)
+  help:HookScript("OnLeave", GameTooltip_Hide)
+  self.helpBtn = help
+  f.sub:SetPoint("RIGHT", help, "LEFT", -12, 0)
 
   -- tabs
   self.tabButtons = {}
@@ -676,13 +692,28 @@ function UI:CreateBars()
   back:SetPoint("TOPLEFT", all, "TOPLEFT", 0, -4)
   self.sortButtons = {}
   local sx = back:GetWidth() + 8
+  local bw = math.floor((CW - sx - 6 * (#SORT_BUTTONS - 1)) / #SORT_BUTTONS)
+  local SORT_TIPS = {
+    recommended = "Great Vault goals first, then the best upgrade per hour.",
+    time = "Shortest tasks first.",
+    upgrade = "Biggest upgrade first, however long it takes.",
+    efficiency = "Most upgrade per hour of play first.",
+  }
   for _, s in ipairs(SORT_BUTTONS) do
     local b = S.Button(all, s.label, "chip", function()
       GS.db.sort = s.key
       UI:Refresh()
     end)
     b:SetHeight(28)
-    b:FitWidth(12)
+    b.autoPad = nil
+    b:SetWidth(bw)
+    b:HookScript("OnEnter", function(btn)
+      GameTooltip:SetOwner(btn, "ANCHOR_BOTTOM")
+      GameTooltip:AddLine(s.label, 1, 1, 1)
+      GameTooltip:AddLine(SORT_TIPS[s.key], 0.8, 0.8, 0.8, true)
+      GameTooltip:Show()
+    end)
+    b:HookScript("OnLeave", GameTooltip_Hide)
     b:SetPoint("TOPLEFT", all, "TOPLEFT", sx, -4)
     sx = sx + b:GetWidth() + 6
     b.key = s.key
@@ -1077,9 +1108,10 @@ function UI:LayoutBestGear()
         line = fmt("%s: %s removed (two-hander)", sw.slotName or "?", tostring(sw.fromName or "item"))
         self:Text(line, "r12", C.dim, 16, 2)
       elseif sw.check then
-        line = fmt("%s: %s %s > %s %s   special effect, check yourself", sw.slotName or "?",
+        line = fmt("%s: %s %s > %s %s   special effect, check yourself%s", sw.slotName or "?",
           tostring(sw.fromName or "empty"):sub(1, 22), sw.fromIlvl and ("(" .. sw.fromIlvl .. ")") or "",
-          tostring(sw.name or "?"):sub(1, 22), "(" .. tostring(sw.toIlvl or "?") .. ")")
+          tostring(sw.name or "?"):sub(1, 22), "(" .. tostring(sw.toIlvl or "?") .. ")",
+          sw.reason and (" (" .. sw.reason .. ")") or "")
         self:Text(line, "r12", C.dim, 16, 2)
       elseif sw.withSlot then
         line = fmt("%s: %s (%s)   with the main hand", sw.slotName or "?", ItemText(sw.name, sw.quality, 22), tostring(sw.toIlvl or "?"))
@@ -1090,12 +1122,17 @@ function UI:LayoutBestGear()
         line = fmt("%s: %s (%s) > %s (%s)   %s%s%+.1f%%|r", sw.slotName or "?",
           sw.from and ItemText(sw.fromName, 1, 20) or "empty", tostring(sw.fromIlvl or "-"),
           ItemText(sw.name, sw.quality, 20), tostring(sw.toIlvl or "?"), col, sw.estimate and "~" or "", pct)
-        local fs = self:Text(line, "r12", C.sub, 16, 2)
+        if sw.baseOnly then line = line .. "  |cff8d8a82upgrade even before its effect|r" end
+        local hasWhy = sw.why and sw.why ~= ""
+        if hasWhy then line = line .. "\n|cff8d8a82" .. sw.why .. "|r" end
+        local fs = self:Text(line, "r12", C.sub, hasWhy and 30 or 16, 2, hasWhy)
         if sw.estimate then
           local tip = Take(self.pools.tip, self.child)
           tip:ClearAllPoints()
           tip:SetPoint("TOPLEFT", fs, "TOPLEFT", 0, 0)
-          tip:SetSize(CW, 16)
+          tip:SetSize(CW, hasWhy and 30 or 16)
+          tip:SetScript("OnClick", nil)
+          if tip.label then tip.label:SetText("") end
           local rs = sw.estimateReasons or {}
           tip.tipLines = { "Estimate: includes special effects",
             #rs > 0 and table.concat(rs, ", ") or "Effect values are averaged from the item text." }
@@ -1117,14 +1154,49 @@ function UI:LayoutVendor()
   self:Heading("Safe to vendor")
   if #list == 0 then
     self:Note("Nothing in your bags is clearly useless for your class.")
-    return
   end
   for _, v in ipairs(list) do
     local tag = (v.action == "alt") and "|cff7fb4ffSell / send to alt|r" or "|cffffd76aVendor|r"
     local line = fmt("%s (%s)  %s\n|cff8d8a82%s|r", ItemText(v.name, v.quality, 40), tostring(v.ilvl or "?"), tag, v.reason or "")
-    self:Text(line, "r12", C.sub, 32, 4, true)
+    local fs = self:Text(line, "r12", C.sub, 32, 4, true)
+    if v.itemID then
+      local tip = Take(self.pools.tip, self.child)
+      tip:ClearAllPoints()
+      tip:SetPoint("TOPLEFT", fs, "TOPLEFT", 0, 0)
+      tip:SetSize(CW, 32)
+      if tip.label then tip.label:SetText("") end
+      tip.tipLines = { "Right-click: never suggest vendoring this" }
+      if tip.RegisterForClicks then tip:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
+      local id = v.itemID
+      tip:SetScript("OnClick", function(_, mouse)
+        if mouse == "RightButton" and Sim.ToggleVendorIgnore then
+          Sim:ToggleVendorIgnore(id)
+          UI:Refresh()
+        end
+      end)
+    end
   end
-  self:Note("Double-check before selling: GearScout compares stat weights only.")
+  local ignored = Sim.VendorIgnoreCount and Sim:VendorIgnoreCount() or 0
+  if ignored > 0 then
+    self:Text(fmt("%d item%s ignored (never suggested for vendoring).", ignored, ignored == 1 and "" or "s"), "r12", C.muted, 16, 0)
+    local btn = Take(self.pools.tip, self.child)
+    btn:ClearAllPoints()
+    self:Place(btn, 18, 4)
+    btn:SetSize(120, 18)
+    if not btn.label then
+      btn.label = btn:CreateFontString(nil, "OVERLAY")
+      btn.label:SetPoint("LEFT", btn, "LEFT", 0, 0)
+    end
+    btn.label:SetFontObject(F["r12"] or "GameFontNormal")
+    S.Color(btn.label, C.gold or C.text)
+    btn.label:SetText("Clear ignored")
+    btn.tipLines = { "Clear ignored", "Start suggesting every ignored item for vendoring again." }
+    btn:SetScript("OnClick", function()
+      Sim:ClearVendorIgnore()
+      UI:Refresh()
+    end)
+  end
+  if #list > 0 then self:Note("Double-check before selling: GearScout compares stat weights only. Right-click a row to never suggest an item.") end
 end
 
 function UI:LayoutGear(d)
@@ -1224,7 +1296,7 @@ end
 function UI:CreateSettings()
   local f = self.frame
   local pop = S.Panel(f, C.panel, 8, C.border)
-  pop:SetSize(294, 296)
+  pop:SetSize(294, 376)
   pop:SetPoint("TOPRIGHT", f, "TOPRIGHT", -16, -48)
   pop:SetFrameStrata("DIALOG")
   pop:SetFrameLevel(120)
@@ -1262,13 +1334,17 @@ function UI:CreateSettings()
     GS.db.showHidden = c:GetChecked() and true or false
     UI:Refresh()
   end)
-  self.logCheck = Check("Testing log", 130, function(c)
+  self.tipsCheck = Check("Show tips for new players", 130, function(c)
+    GS.db.showTips = c:GetChecked() and true or false
+    UI:Refresh()
+  end)
+  self.logCheck = Check("Testing log", 158, function(c)
     if ns.Tracker and ns.Tracker.SetLogging then ns.Tracker:SetLogging(c:GetChecked() and true or false) end
   end)
   local note = S.Label(pop, "r11", C.muted)
   note:SetWidth(250)
   note:SetWordWrap(true)
-  note:SetPoint("TOPLEFT", pop, "TOPLEFT", 44, -154)
+  note:SetPoint("TOPLEFT", pop, "TOPLEFT", 44, -182)
   note:SetText("Records quests and loot so Sam can improve GearScout")
 
   local role = S.Button(pop, "", "ghost", function()
@@ -1281,7 +1357,7 @@ function UI:CreateSettings()
   end)
   role.autoPad = nil
   role:SetSize(258, 32)
-  role:SetPoint("TOPLEFT", pop, "TOPLEFT", 18, -196)
+  role:SetPoint("TOPLEFT", pop, "TOPLEFT", 18, -224)
   role:HookScript("OnEnter", function(b)
     GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
     GameTooltip:AddLine("Dungeon role", 1, 1, 1)
@@ -1297,14 +1373,47 @@ function UI:CreateSettings()
   end)
   trk.autoPad = nil
   trk:SetSize(258, 32)
-  trk:SetPoint("TOPLEFT", pop, "TOPLEFT", 18, -240)
+  trk:SetPoint("TOPLEFT", pop, "TOPLEFT", 18, -268)
   self.trackerButton = trk
+
+  local nv = S.Button(pop, "Clear \"Never suggest\" list", "ghost", function()
+    if GS.ClearNever then GS:ClearNever() end
+    UI:Refresh()
+    UI:UpdateNeverButton()
+  end)
+  nv.autoPad = nil
+  nv:SetSize(258, 32)
+  nv:SetPoint("TOPLEFT", pop, "TOPLEFT", 18, -312)
+  nv:HookScript("OnEnter", function(b)
+    GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
+    GameTooltip:AddLine("Never suggest list", 1, 1, 1)
+    local list, any = GS.NeverList and GS:NeverList() or {}, false
+    for id, v in pairs(list) do
+      any = true
+      GameTooltip:AddLine(type(v) == "string" and v or tostring(id), 0.8, 0.8, 0.8)
+    end
+    if not any then
+      GameTooltip:AddLine("Empty.", 0.8, 0.8, 0.8)
+    else
+      GameTooltip:AddLine("Click to suggest all of these again.", 0.8, 0.8, 0.8, true)
+    end
+    GameTooltip:Show()
+  end)
+  nv:HookScript("OnLeave", GameTooltip_Hide)
+  self.neverButton = nv
 end
 
 function UI:RefreshSoon()
   if self.refreshPending then return end
   self.refreshPending = true
   C_Timer.After(0.15, function() UI.refreshPending = false; UI:Refresh() end)
+end
+
+function UI:UpdateNeverButton()
+  if not self.neverButton then return end
+  local n = 0
+  if GS.NeverList then for _ in pairs(GS:NeverList()) do n = n + 1 end end
+  self.neverButton:SetText(n > 0 and ("Clear \"Never suggest\" list (" .. n .. ")") or "\"Never suggest\" list is empty")
 end
 
 function UI:UpdateTrackerButton()
@@ -1363,6 +1472,8 @@ function UI:Refresh()
   self.minimapCheck:SetChecked(not db.minimap.hide)
   self.soloCheck:SetChecked(db.soloOnly)
   self.hiddenCheck:SetChecked(db.showHidden)
+  self.tipsCheck:SetChecked(db.showTips ~= false)
+  self:UpdateNeverButton()
   self.logCheck:SetChecked(ns.Tracker and ns.Tracker.IsLogging and ns.Tracker:IsLogging() or false)
   do
     local valid = false
@@ -1398,9 +1509,9 @@ function UI:Refresh()
   elseif view == "vault" then
     foot = "Locked slots show what unlocks them. Click a tip to add it to today's plan."
   elseif view == "gear" then
-    foot = "Right-click a task to skip or restore it."
+    foot = "Click a task for details, right-click for options."
   else
-    foot = (D and D.season) and tostring(D.season) or "Right-click a task to skip or restore it."
+    foot = (D and D.season) and tostring(D.season) or "Click a task for details, right-click for options."
   end
   self.frame.footer:SetText(foot)
 
@@ -1468,6 +1579,9 @@ SlashCmdList.GEARSCOUT = function(msg)
     if ns.Sim and ns.Sim.PrintEffects then ns.Sim:PrintEffects((msg or ""):match("^%S+%s*(.-)$"))
     else print("|cffffd100GearScout:|r the gear sim isn't loaded") end
     return
+  elseif cmd == "compare" then
+    if ns.Sim and ns.Sim.PrintCompare then ns.Sim:PrintCompare() else print("|cffffd100GearScout:|r the gear sim isn't loaded") end
+    return
   elseif cmd == "weights" then
     if ns.Sim then ns.Sim:PrintWeights() else print("|cffffd100GearScout:|r the gear sim isn't loaded") end
     return
@@ -1497,6 +1611,7 @@ SlashCmdList.GEARSCOUT = function(msg)
     print("  /gsc solo — toggle solo-only   /gsc time <minutes> — today's budget")
     print("  /gsc sim — best gear from your bags (stat estimate)   /gsc weights — stat weights for your spec")
     print("  /gsc effects [item link] — what the estimator reads from your trinkets and weapons")
+    print("  /gsc compare — Best gear's final set vs the best alternative that differs in one or two slots")
     print("  /gsc slack <n> — suggest content n ilvls below its usual level   /gsc resetweek — clear progress/skips")
     print("  /gsc log — toggle discovery log   /gsc dumplog   /gsc weekly — this week's Prey/cache counts")
     return

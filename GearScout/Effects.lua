@@ -76,12 +76,35 @@ local function FindStats(lower)
     end
   end
   if #out == 0 then
+    local seen = {}
     for _, w in ipairs(STAT_WORDS) do
       local n = lower:match(w[1] .. "%s+[%a ]-by%s+(%d+%.?%d*)") or lower:match(w[1] .. "%s+by%s+(%d+%.?%d*)")
-      if n then out[#out + 1] = { stat = w[2], amount = Num(n) }; break end
+      if n and not seen[w[2]] then
+        seen[w[2]] = true
+        out[#out + 1] = { stat = w[2], amount = Num(n) }
+      end
     end
   end
   return out
+end
+
+-- "... increasing your Intellect by 59 and your ally's Primary Stat by 15 for 12 sec": drop the ally half
+-- (we only value what you get yourself), keeping a trailing "for N sec" duration.
+local ALLY_MARKS = { "and your ally", "and your allies", "and an ally's", "and allies'", "and your party", "and their " }
+local function StripAlly(lower)
+  for _, m in ipairs(ALLY_MARKS) do
+    local s = lower:find(m, 1, true)
+    if s then
+      local rest = lower:sub(s)
+      local cut = #rest + 1
+      local f = rest:find("%sfor%s+%d")
+      if f and f < cut then cut = f end
+      local d = rest:find("%.%s") or rest:find("%.$")
+      if d and d < cut then cut = d end
+      lower = lower:sub(1, s - 1) .. rest:sub(cut)
+    end
+  end
+  return lower
 end
 
 local function FindDamage(lower)
@@ -176,7 +199,7 @@ end
 
 -- one tooltip paragraph -> zero or more effects
 local function ParseText(trigger, text)
-  local lower = Decomma(text:lower())
+  local lower = StripAlly(Decomma(text:lower()))
   local common = {
     trigger = trigger, duration = FindDuration(lower), cooldown = FindCooldown(lower), stacks = FindStacks(lower),
     chance = lower:find("chance") and true or false, text = text, altAmount = FindAnyAmount(lower),
@@ -278,24 +301,29 @@ local function ApplyEntry(e, d)
   e.dataNote = d.note
 end
 
--- Does the effect have everything the estimator needs?
-local function Complete(e)
+local ASSUMED_DURATION = 10
+
+-- Why an effect cannot be valued (nil = it can). Reasons are short and shown to the player.
+local function Incomplete(e)
   local D = Data()
   local cat = KindCategory(e.kind)
-  if e.unparsed or e.kind == "unknown" then return false end
-  if cat == "defensive" then return true end
-  if not e.amount or e.amount <= 0 then return false end
+  if e.unparsed or e.kind == "unknown" then return "unrecognised effect text" end
+  if cat == "defensive" then return nil end
+  if not e.amount or e.amount <= 0 then return "effect size not shown" end
   if cat == "stat" then
-    if not e.stat then return false end
-    if e.trigger == "use" then return (e.cooldown or 0) > 0 and (e.duration or 0) > 0 end
-    if e.passive then return true end
-    return (e.duration or 0) > 0
+    if not e.stat then return "effect stat not shown" end
+    if e.trigger == "use" and not ((e.cooldown or 0) > 0) then return "cooldown not shown" end
+    return nil
   elseif cat == "damage" or cat == "heal" then
-    if e.trigger == "use" and not ((e.cooldown or 0) > 0) then return false end
-    return D ~= nil and type(D.dpsBaseline) == "table"
+    if e.trigger == "use" and not ((e.cooldown or 0) > 0) then return "cooldown not shown" end
+    if not (D ~= nil and type(D.dpsBaseline) == "table") then return "no damage baseline data" end
+    return nil
   end
-  return false
+  return "unrecognised effect text"
 end
+Effects.Incomplete = function(_, e) return Incomplete(e) end
+
+local function Complete(e) return Incomplete(e) == nil end
 
 -- Analyse tooltip lines (+ data entry) for one item. input = { lines|data, itemID, name }
 -- Returns { effects, entry, ok } where ok means every effect can be valued.
@@ -317,11 +345,17 @@ function Effects:Analyze(input)
     e.passive = e.trigger == "equip" and not e.chance and not e.duration and KindCategory(e.kind) == "stat" and not e.rppm
       and not e.icd and true or false
   end
-  local ok = #effs > 0
+  -- no Equip/Use/Chance-on-hit text at all: a normal item, nothing to value
+  local ok, issues, seen = true, {}, {}
   for _, e in ipairs(effs) do
-    if not Complete(e) then ok = false end
+    local why = Incomplete(e)
+    if why then
+      ok = false
+      if not seen[why] then seen[why] = true; issues[#issues + 1] = why end
+    end
   end
-  return { effects = effs, entry = entry, ok = ok, itemID = input.itemID, name = input.name }
+  return { effects = effs, entry = entry, ok = ok, none = (#effs == 0), issues = issues, itemID = input.itemID,
+    name = input.name }
 end
 
 -- Convenience: analyse a link (reads its tooltip).
@@ -400,15 +434,17 @@ function Effects:Estimate(an, opts)
       reason("defensive effect not counted")
     elseif cat == "stat" then
       local uptime
+      local dur = e.duration
+      if not e.passive and not (dur and dur > 0) then dur = ASSUMED_DURATION; reason("assumed duration", 1) end
       if e.trigger == "use" then
-        uptime = min(1, e.duration / e.cooldown) * useEff
+        uptime = min(1, dur / e.cooldown) * useEff
       elseif e.passive then
         uptime = 1
       else
         local ppm = e.rppm
         if not ppm then ppm = defRppm; reason("assumed proc rate", 1) end
         if e.icd and e.icd > 0 then ppm = min(ppm, 60 / e.icd) end
-        uptime = min(1, ppm / 60 * e.duration)
+        uptime = min(1, ppm / 60 * dur)
       end
       local factor = 1
       if e.stacks and e.stacks > 1 then
@@ -435,7 +471,11 @@ function Effects:Estimate(an, opts)
         end
         local base, rough = self:Baseline(wantRole or role, opts.avgIlvl)
         if not base or base <= 0 then return nil end
-        if rough then reason(cat == "heal" and "rough healing baseline" or "rough damage baseline", 2) end
+        if rough then
+          reason(cat == "heal" and "rough healing baseline" or "rough damage baseline", 2)
+        else
+          reason(cat == "heal" and "your healing from recent fights" or "your damage from recent fights")
+        end
         extra = extra + e.amount * ppm / 60 / base * 100
       end
     else
@@ -457,7 +497,7 @@ end
 function Effects:Describe(an)
   local out = {}
   if not an then return { "no tooltip data" } end
-  if #an.effects == 0 then out[1] = "no Equip:/Use: effects found" end
+  if #an.effects == 0 then out[1] = "no Equip:/Use: effects found: a normal item, valued by its stats" end
   for _, e in ipairs(an.effects) do
     local bits = { e.trigger, e.kind or "?" }
     if e.stat then bits[#bits + 1] = e.stat end
@@ -472,7 +512,13 @@ function Effects:Describe(an)
     if e.unparsed or not Complete(e) then bits[#bits + 1] = "(incomplete)" end
     out[#out + 1] = table.concat(bits, " ")
   end
-  out[#out + 1] = an.ok and "valued as an estimate" or "cannot be valued: check yourself"
+  if an.none then
+    out[#out + 1] = "nothing to value (no special effect)"
+  elseif an.ok then
+    out[#out + 1] = "valued as an estimate"
+  else
+    out[#out + 1] = "cannot be valued: check yourself (" .. table.concat(an.issues or { "unknown reason" }, ", ") .. ")"
+  end
   if an.entry then out[#out + 1] = "data: " .. tostring(an.entry.name or an.name or "?") .. " (" .. tostring(an.entry.confidence or "?") .. ")" end
   return out
 end

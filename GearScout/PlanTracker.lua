@@ -177,8 +177,6 @@ function PT:Create()
   hdr:SetScript("OnClick", function(_, button)
     if button == "RightButton" then
       if IsShiftKeyDown() then PT:Hide() else PT:ToggleLock() end
-    elseif ns.UI and ns.UI.Open then
-      ns.UI:Open("plan")
     end
   end)
   hdr:SetScript("OnEnter", function(b)
@@ -198,6 +196,26 @@ function PT:Create()
   S.Color(f.title, C.gold)
   f.title:SetPoint("LEFT", hdr, "LEFT", 0, 0)
   f.title:SetText("GearScout")
+  -- Planner button next to the title
+  local pb = CreateFrame("Button", nil, hdr)
+  pb:SetHeight(16)
+  pb.text = pb:CreateFontString(nil, "OVERLAY")
+  pb.text:SetFontObject(FT.line)
+  S.Color(pb.text, C.objSub)
+  pb.text:SetPoint("CENTER")
+  pb.text:SetText("Planner")
+  pb:SetWidth((pb.text:GetStringWidth() or 40) + 12)
+  pb:SetPoint("LEFT", f.title, "RIGHT", 8, 0)
+  S.Skin(pb, C.bg, 4, C.border)
+  pb:SetScript("OnClick", function() if ns.UI and ns.UI.Open then ns.UI:Open("plan") end end)
+  pb:SetScript("OnEnter", function(b)
+    S.Color(b.text, C.goldHi)
+    GameTooltip:SetOwner(b, "ANCHOR_LEFT")
+    GameTooltip:AddLine("Open the planner", 1, 1, 1)
+    GameTooltip:Show()
+  end)
+  pb:SetScript("OnLeave", function(b) S.Color(b.text, C.objSub); GameTooltip:Hide() end)
+  f.plannerBtn = pb
   f.meta = hdr:CreateFontString(nil, "OVERLAY")
   f.meta:SetFontObject(FT.line)
   S.Color(f.meta, C.objSub)
@@ -208,18 +226,14 @@ function PT:Create()
   f.rule:SetPoint("TOPRIGHT", f, "TOPRIGHT", -PAD, -(PAD + 23))
 
   f.blocks = {}
-  f.empty = CreateFrame("Button", nil, f)
-  f.empty:RegisterForClicks("LeftButtonUp")
-  f.empty:SetScript("OnClick", function()
-    if ns.UI and ns.UI.Open then ns.UI:Open("plan") end
-  end)
+  f.empty = CreateFrame("Frame", nil, f)
   f.empty.text = f.empty:CreateFontString(nil, "OVERLAY")
   f.empty.text:SetFontObject(FT.line)
   S.Color(f.empty.text, C.objText)
   f.empty.text:SetPoint("TOPLEFT", f.empty, "TOPLEFT", 0, 0)
   f.empty.text:SetJustifyH("LEFT")
   f.empty.text:SetWordWrap(true)
-  f.empty.text:SetText("Nothing planned. Click to open the planner.")
+  f.empty.text:SetText("Nothing planned right now. Use the Planner button to see everything.")
 
   f.undo = CreateFrame("Button", nil, f)
   f.undo:SetHeight(16)
@@ -259,13 +273,38 @@ function PT:Create()
     f.vault[i] = r
   end
 
+  -- Section toggles (Next / Great Vault)
+  local function Toggle(key, label)
+    local tb = CreateFrame("Button", nil, f)
+    tb:SetHeight(18)
+    tb.text = tb:CreateFontString(nil, "OVERLAY")
+    tb.text:SetFontObject(FT.cur)
+    S.Color(tb.text, C.gold)
+    tb.text:SetPoint("LEFT", tb, "LEFT", 0, 0)
+    tb.label = label
+    tb:SetScript("OnClick", function()
+      local c = DB()
+      if c then
+        local cur = c[key]
+        if cur == nil then cur = (key == "showNext") end
+        c[key] = not cur
+      end
+      PT:Refresh(true)
+    end)
+    tb:SetScript("OnEnter", function(b) S.Color(b.text, C.goldHi) end)
+    tb:SetScript("OnLeave", function(b) S.Color(b.text, C.gold) end)
+    return tb
+  end
+  f.nextToggle = Toggle("showNext", "Next")
+  f.vaultToggle = Toggle("showVault", "Great Vault")
+
   f.hint = f:CreateFontString(nil, "OVERLAY")
   f.hint:SetFontObject(FT.small)
   S.Color(f.hint, C.objHint)
   f.hint:SetJustifyH("LEFT")
   f.hint:SetWordWrap(false)
   f.hint:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", PAD, PAD)
-  f.hint:SetText("Click: planner \194\183 Right-click: skip")
+  f.hint:SetText("Click: details \194\183 Right-click: options")
 
   -- resizing (corner grip; hidden when locked)
   f:SetResizable(true)
@@ -316,12 +355,7 @@ function PT:Skip()
   if not (cur and cur.task and GS.TaskSkip) then return end
   local id = cur.task.id
   pcall(GS.TaskSkip, GS, id)
-  self.lastSkipId, self.lastSkipTitle = id, cur.task.title
-  local stamp = GetTime()
-  self.lastSkipAt = stamp
-  C_Timer.After(UNDO_SECS + 0.5, function()
-    if PT.lastSkipAt == stamp then PT.lastSkipId = nil; PT:Refresh(true) end
-  end)
+  self:NoteSkip(id, cur.task.title)
   self:AfterAct()
 end
 
@@ -338,11 +372,25 @@ function PT:UndoAvailable()
 end
 
 function PT:BlockClick(b, button)
+  local t = b.task
+  if not t then return end
+  local UI = ns.UI
   if button == "RightButton" then
-    if b.current then self:Skip() end
+    if UI and UI.TaskMenu then UI:TaskMenu(b, t) elseif b.current then self:Skip() end
     return
   end
-  if ns.UI and ns.UI.Open then ns.UI:Open("plan") end
+  if UI and UI.ShowTaskInfo then UI:ShowTaskInfo(t)
+  elseif UI and UI.Open then UI:Open("plan") end
+end
+
+-- Called by the shared task menu so undo works for skips made anywhere.
+function PT:NoteSkip(id, title)
+  self.lastSkipId, self.lastSkipTitle = id, title
+  local stamp = GetTime()
+  self.lastSkipAt = stamp
+  C_Timer.After(UNDO_SECS + 0.5, function()
+    if PT.lastSkipAt == stamp then PT.lastSkipId = nil; PT:Refresh(true) end
+  end)
 end
 
 ---------------------------------------------------------------------------
@@ -461,6 +509,8 @@ function PT:Refresh(now)
   f.empty:Hide()
   f.undo:Hide()
   f.vaultTitle:Hide()
+  f.nextToggle:Hide()
+  f.vaultToggle:Hide()
   for _, r in ipairs(f.vault) do r.name:Hide(); r.bar:Hide(); r.label:Hide() end
 
   local y = PAD + 31
@@ -487,9 +537,9 @@ function PT:Refresh(now)
     y = y + h + 8
     undoLine()
   else
+    undoLine()
     local ch = self:FillBlock(self:Block(1), order[1], true, y, inner)
     y = y + ch + 8
-    undoLine()
 
     -- vault section is worth its space if there's room for it beside at least one next task
     local rows
@@ -497,12 +547,28 @@ function PT:Refresh(now)
       local ok, res = pcall(GS.VaultGrid, GS, tasks)
       if ok and type(res) == "table" and #res > 0 then rows = res end
     end
+    local cfg = DB() or {}
+    local nextOpen = cfg.showNext ~= false
+    local vaultOpen = cfg.showVault == true
+    local function header(tb, open, extra)
+      tb.text:SetText((open and "\226\150\190 " or "\226\150\184 ") .. tb.label .. (extra or ""))
+      tb:ClearAllPoints()
+      tb:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, -y)
+      tb:SetSize(inner, 18)
+      tb:Show()
+      y = y + 20
+    end
     local room = H - y - bottom
-    local showVault = rows and room >= VAULT_H + (order[2] and 40 or 0)
-    local nextRoom = room - (showVault and (VAULT_H + 4) or 0)
+    local vaultHead = rows and room >= 20 + (order[2] and 20 or 0)
+    local showVault = vaultHead and vaultOpen and room >= VAULT_H + (order[2] and 40 or 0)
+    local nextRoom = room - (vaultHead and 24 or 0) - (showVault and (VAULT_H - 16) or 0)
 
+    if order[2] then
+      header(f.nextToggle, nextOpen, nextOpen and "" or fmt("  (%d)", #order - 1))
+      nextRoom = nextRoom - 20
+    end
     local used, shown = 0, 0
-    for i = 2, min(#order, NEXT_MAX + 1) do
+    for i = 2, nextOpen and min(#order, NEXT_MAX + 1) or 1 do
       local b = self:Block(i)
       local h = self:FillBlock(b, order[i], false, y + used, inner)
       if used + h > nextRoom then
@@ -514,11 +580,10 @@ function PT:Refresh(now)
     end
     y = y + used + 4
 
+    if vaultHead then
+      header(f.vaultToggle, showVault)
+    end
     if showVault then
-      f.vaultTitle:ClearAllPoints()
-      f.vaultTitle:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, -y)
-      f.vaultTitle:Show()
-      y = y + 20
       for i = 1, 3 do
         local row, r = rows[i], f.vault[i]
         if row then

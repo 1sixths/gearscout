@@ -93,7 +93,7 @@ end
 local version = 1
 local cache = {}
 local function ResetCache()
-  cache = { best = {}, ctx = {}, tip = {}, specs = nil, eq = nil, bags = nil, bagItems = nil,
+  cache = { best = {}, bestData = {}, ctx = {}, tip = {}, specs = nil, eq = nil, bags = nil, bagItems = nil,
     vendor = nil, talents = nil, state = {} }
 end
 ResetCache()
@@ -345,29 +345,53 @@ function Sim:ProfileLabel(p) return PROFILE_LABEL[p] or "multi-target" end
 ---------------------------------------------------------------------------
 local infoCache = {}
 
-local function ParseTip(info, data)
-  info.check, info.alt, info.unique, info.uniqueMax, info.track, info.trackCur, info.trackTop =
-    false, false, nil, 1, nil, nil, nil
-  info.fx = nil
-  if not data or type(data.lines) ~= "table" then
-    info.check = info.equipLoc == "INVTYPE_TRINKET"
-    return
-  end
+-- Scan tooltip lines: effect text (Equip:/Use:/Chance on hit:), Use: text and PvP markers.
+local function ScanLines(data)
+  local f = { hasEffect = false, hasUse = false, pvp = false }
+  if not data or type(data.lines) ~= "table" then return f end
   local fEquip = ITEM_SPELL_TRIGGER_ONEQUIP or "Equip:"
   local fUse = ITEM_SPELL_TRIGGER_ONUSE or "Use:"
   local fProc = ITEM_SPELL_TRIGGER_ONPROC or "Chance on hit:"
-  local fUnique = ITEM_UNIQUE_EQUIPPABLE or "Unique-Equipped"
-  local upg = ITEM_UPGRADE_TOOLTIP_FORMAT_STRING or "Upgrade Level: %s %d/%d"
-  local upgPat = upg:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%s", "(.-)"):gsub("%%d", "(%%d+)")
   for _, line in ipairs(data.lines) do
     local text = line and Strip(line.leftText)
     if text and text ~= "" then
-      if StartsWith(text, fEquip) or StartsWith(text, fUse) or StartsWith(text, fProc) then
-        info.check = true
-      elseif StartsWith(text, fUnique) then
-        info.unique = Strip(text:match(":%s*([^%(]+)") or tostring(info.itemID)):gsub("%s+$", "")
-        info.uniqueMax = tonumber(text:match("%((%d+)%)")) or 1
-        if info.unique == "" then info.unique = tostring(info.itemID) end
+      if StartsWith(text, fUse) then
+        f.hasEffect, f.hasUse = true, true
+      elseif StartsWith(text, fEquip) or StartsWith(text, fProc) then
+        f.hasEffect = true
+      end
+      local lower = text:lower()
+      if lower:find("pvp", 1, true) or lower:find("conquest", 1, true) or lower:find("%f[%a]honor%f[%A]") then f.pvp = true end
+    end
+  end
+  return f
+end
+
+local function EffectCat(e)
+  return type(e.kind) == "string" and (e.kind:match("^(%a+)_") or e.kind) or "unknown"
+end
+
+local function ParseTip(info, data)
+  if not data or type(data.lines) ~= "table" then
+    -- nothing readable: keep whatever an earlier read found
+    if not info.tipParsed then
+      info.alt, info.uniqueMax, info.fx = false, 1, nil
+      info.check = info.equipLoc == "INVTYPE_TRINKET"
+      info.fxReason = info.check and "tooltip not readable" or nil
+    end
+    return
+  end
+  local fUnique = ITEM_UNIQUE_EQUIPPABLE or "Unique-Equipped"
+  local upg = ITEM_UPGRADE_TOOLTIP_FORMAT_STRING or "Upgrade Level: %s %d/%d"
+  local upgPat = upg:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%s", "(.-)"):gsub("%%d", "(%%d+)")
+  local alt, unique, uniqueMax, track, cur, top = false, nil, 1, nil, nil, nil
+  for _, line in ipairs(data.lines) do
+    local text = line and Strip(line.leftText)
+    if text and text ~= "" then
+      if StartsWith(text, fUnique) then
+        unique = Strip(text:match(":%s*([^%(]+)") or tostring(info.itemID)):gsub("%s+$", "")
+        uniqueMax = tonumber(text:match("%((%d+)%)")) or 1
+        if unique == "" then unique = tostring(info.itemID) end
       end
       local lower = text:lower()
       if lower:find("warbound", 1, true) or lower:find("binds to blizzard", 1, true)
@@ -375,21 +399,47 @@ local function ParseTip(info, data)
         or (ITEM_BIND_TO_BNETACCOUNT and text == ITEM_BIND_TO_BNETACCOUNT)
         or (ITEM_BNETACCOUNTBOUND and text == ITEM_BNETACCOUNTBOUND)
         or (ITEM_BIND_ON_EQUIP and text == ITEM_BIND_ON_EQUIP) then
-        info.alt = true
+        alt = true
       end
-      local tr, cur, top = text:match(upgPat)
-      if tr and not info.track then
-        info.track, info.trackCur, info.trackTop = tr, tonumber(cur), tonumber(top)
-      end
+      local tr, c, t = text:match(upgPat)
+      if tr and not track then track, cur, top = tr, tonumber(c), tonumber(t) end
     end
   end
-  -- special effects we can estimate stop being "check yourself"; anything unparseable keeps check = true
-  if info.check and ns.Effects and ns.Effects.Analyze then
-    local okA, an = pcall(ns.Effects.Analyze, ns.Effects, { data = data, itemID = info.itemID, name = info.name })
-    if okA and type(an) == "table" and an.ok then
-      info.fx = an
-      info.check = false
+  info.tipParsed = true
+  info.alt = alt or info.alt or false
+  if unique then info.unique, info.uniqueMax = unique, uniqueMax end
+  info.uniqueMax = info.uniqueMax or 1
+  if track then info.track, info.trackCur, info.trackTop = track, cur, top end
+
+  -- effect text. Sticky: a later read that shows fewer lines never turns a special-effect item into a plain one.
+  local fl = ScanLines(data)
+  info.hasEffect = info.hasEffect or fl.hasEffect
+  info.hasUse = info.hasUse or fl.hasUse
+  info.pvp = info.pvp or fl.pvp
+  if fl.hasEffect then
+    info.check, info.fx, info.fxReason, info.useOdd = false, nil, nil, false
+    local an
+    if ns.Effects and ns.Effects.Analyze then
+      local okA, r = pcall(ns.Effects.Analyze, ns.Effects, { data = data, itemID = info.itemID, name = info.name })
+      if okA and type(r) == "table" then an = r end
     end
+    if not an then
+      info.check, info.fxReason = true, "effect estimator not loaded"
+    elseif an.ok then
+      if not an.none then info.fx = an end
+    else
+      info.check = true
+      info.fxReason = (#(an.issues or {}) > 0) and table.concat(an.issues, ", ") or "unrecognised effect text"
+    end
+    if an then
+      for _, e in ipairs(an.effects or {}) do
+        local cat = EffectCat(e)
+        if e.trigger == "use" and cat ~= "stat" and cat ~= "damage" then info.useOdd = true end
+      end
+      if fl.hasUse and not an.ok then info.useOdd = true end
+    end
+  elseif not info.hasEffect then
+    info.check, info.fx, info.fxReason = false, nil, nil
   end
 end
 
@@ -672,9 +722,10 @@ local function BaseTotals(primKey)
 end
 
 local function AvgIlvl()
+  -- first result = best gear you carry (does not change when you swap), second = what you wear
   local ok, a, b = pcall(GetAverageItemLevel)
-  local v = ok and tonumber(b) or nil
-  if not v or v <= 0 then v = ok and tonumber(a) or nil end
+  local v = ok and tonumber(a) or nil
+  if not v or v <= 0 then v = ok and tonumber(b) or nil end
   if not v or v <= 0 then v = tonumber(ns.GS and ns.GS.avg) or 280 end
   return v
 end
@@ -707,27 +758,27 @@ local function GetCtx(specID, profile)
   return ctx
 end
 
+-- Pick the tier set to aim for from everything you own (worn + carried): the set that fills the most tier
+-- slots (lowest id on ties). Independent of what happens to be worn right now.
 local function ResolveSet(ctx, eq, extra)
-  local counts = {}
-  local function add(it)
-    if it and it.info.setID and (it.ilvl or 0) >= TIER_MIN_ILVL then
-      counts[it.info.setID] = (counts[it.info.setID] or 0) + 1
+  local slots = {}
+  local function add(it, pos)
+    if it and it.info.setID and (it.ilvl or 0) >= TIER_MIN_ILVL and IS_TIER[pos] then
+      local t = slots[it.info.setID]
+      if not t then t = {}; slots[it.info.setID] = t end
+      t[pos] = true
     end
   end
-  for _, p in ipairs(TIER_SLOTS) do add(eq[p]) end
+  for _, p in ipairs(TIER_SLOTS) do add(eq[p], p) end
+  for _, it in ipairs(extra or {}) do
+    local pos = LOC_POS[it.info.equipLoc]
+    if pos then add(it, pos[1]) end
+  end
   local best, bc
-  for id, c in pairs(counts) do
+  for id, t in pairs(slots) do
+    local c = 0
+    for _ in pairs(t) do c = c + 1 end
     if not bc or c > bc or (c == bc and id < best) then best, bc = id, c end
-  end
-  if not best and extra then
-    counts = {}
-    for _, it in ipairs(extra) do
-      local pos = LOC_POS[it.info.equipLoc]
-      if pos and IS_TIER[pos[1]] then add(it) end
-    end
-    for id, c in pairs(counts) do
-      if not bc or c > bc or (c == bc and id < best) then best, bc = id, c end
-    end
   end
   ctx.setID = best
 end
@@ -749,39 +800,85 @@ local function Value(ctx, tot)
   return v
 end
 
+-- Per-item contribution (base stats + estimated special effect), cached per context.
+local function NoFx(it)
+  local c = {}
+  for k, v in pairs(it) do c[k] = v end
+  c.cb, c.nofx = nil, true
+  return c
+end
+
+local function Contrib(ctx, it)
+  local scale = it.scale
+  local cache0 = (not scale) and it.cb and it.cb[ctx]
+  if cache0 then return cache0 end
+  local s = StOf(it, ctx.primKey)
+  local c = { prim = s.prim, crit = s.crit, haste = s.haste, mastery = s.mastery, vers = s.vers, extra = 0 }
+  if it.info.fx and not it.nofx then
+    local fx = FxOf(it, ctx)
+    if fx then
+      local f = scale or 1
+      c.prim = c.prim + fx.s.prim * f
+      c.crit = c.crit + fx.s.crit * f
+      c.haste = c.haste + fx.s.haste * f
+      c.mastery = c.mastery + fx.s.mastery * f
+      c.vers = c.vers + fx.s.vers * f
+      c.extra = fx.extra * f
+    end
+  end
+  if not scale then
+    it.cb = it.cb or {}
+    it.cb[ctx] = c
+  end
+  return c
+end
+
+local function IsTierPiece(ctx, it, pos)
+  return ctx.setID and IS_TIER[pos] and it.info.setID == ctx.setID and (it.ilvl or 0) >= TIER_MIN_ILVL
+end
+
 -- Totals + tier-piece count of a loadout (pos -> item).
 local function Eval(ctx, L)
   local n = ctx.naked
   local t = { prim = n.prim, crit = n.crit, haste = n.haste, mastery = n.mastery, vers = n.vers, extra = 0 }
-  local pk = ctx.primKey
-  for _, it in pairs(L) do
-    local s = StOf(it, pk)
-    t.prim = t.prim + s.prim
-    t.crit = t.crit + s.crit
-    t.haste = t.haste + s.haste
-    t.mastery = t.mastery + s.mastery
-    t.vers = t.vers + s.vers
-    if it.info.fx then
-      local fx = FxOf(it, ctx)
-      if fx then
-        local f = it.scale or 1
-        t.prim = t.prim + fx.s.prim * f
-        t.crit = t.crit + fx.s.crit * f
-        t.haste = t.haste + fx.s.haste * f
-        t.mastery = t.mastery + fx.s.mastery * f
-        t.vers = t.vers + fx.s.vers * f
-        t.extra = t.extra + fx.extra * f
+  local tier = 0
+  for pos, it in pairs(L) do
+    local c = Contrib(ctx, it)
+    t.prim = t.prim + c.prim
+    t.crit = t.crit + c.crit
+    t.haste = t.haste + c.haste
+    t.mastery = t.mastery + c.mastery
+    t.vers = t.vers + c.vers
+    t.extra = t.extra + c.extra
+    if IsTierPiece(ctx, it, pos) then tier = tier + 1 end
+  end
+  return t, tier
+end
+
+local ALLPOS = { 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17 }
+
+-- Eval of L2 reached from L (whose totals are tot/tier) by adding and removing only the items that differ.
+local function EvalFrom(ctx, L, tot, tier, L2)
+  local t = { prim = tot.prim, crit = tot.crit, haste = tot.haste, mastery = tot.mastery, vers = tot.vers, extra = tot.extra }
+  local tr = tier
+  for _, p in ipairs(ALLPOS) do
+    local a, b = L[p], L2[p]
+    if a ~= b then
+      if a then
+        local c = Contrib(ctx, a)
+        t.prim, t.crit, t.haste = t.prim - c.prim, t.crit - c.crit, t.haste - c.haste
+        t.mastery, t.vers, t.extra = t.mastery - c.mastery, t.vers - c.vers, t.extra - c.extra
+        if IsTierPiece(ctx, a, p) then tr = tr - 1 end
+      end
+      if b then
+        local c = Contrib(ctx, b)
+        t.prim, t.crit, t.haste = t.prim + c.prim, t.crit + c.crit, t.haste + c.haste
+        t.mastery, t.vers, t.extra = t.mastery + c.mastery, t.vers + c.vers, t.extra + c.extra
+        if IsTierPiece(ctx, b, p) then tr = tr + 1 end
       end
     end
   end
-  local tier = 0
-  if ctx.setID then
-    for _, p in ipairs(TIER_SLOTS) do
-      local it = L[p]
-      if it and it.info.setID == ctx.setID and (it.ilvl or 0) >= TIER_MIN_ILVL then tier = tier + 1 end
-    end
-  end
-  return t, tier
+  return t, tr
 end
 
 local function Pct(ctx, totNew, tierNew, totOld, tierOld)
@@ -792,8 +889,8 @@ local function Pct(ctx, totNew, tierNew, totOld, tierOld)
     + ((totNew.extra or 0) - (totOld.extra or 0))
 end
 
-local function Positions(it, ctx)
-  if it.pos0 then return { it.pos0 } end
+-- Slots an item may take when searching (ignores where it is worn now).
+local function SearchPositions(it, ctx)
   local loc = it.info.equipLoc
   local base = LOC_POS[loc]
   if not base then return {} end
@@ -803,6 +900,11 @@ local function Positions(it, ctx)
   end
   if loc == "INVTYPE_2HWEAPON" and ctx.tg then return { 16, 17 } end
   return base
+end
+
+local function Positions(it, ctx)
+  if it.pos0 then return { it.pos0 } end
+  return SearchPositions(it, ctx)
 end
 
 local function Copy(L)
@@ -907,13 +1009,17 @@ function Sim:ItemDelta(link, profile)
   for _, pos in ipairs(positions) do
     if eq[pos] and eq[pos].link == link then return nil end -- already wearing it
   end
-  if info.check then
-    local pos = WornLowest(eq, it, ctx)
-    return nil, SLOT_NAME[pos or positions[1]], true
-  end
   ResolveSet(ctx, eq, { it })
   local tot0, tier0 = Eval(ctx, eq)
   local pct, pos, blocked = BestPlacement(ctx, eq, tot0, tier0, it)
+  if info.check then
+    -- effect cannot be valued: still an upgrade if its base stats alone beat what it would replace
+    if pct and pct > EPS_PCT then
+      return pct, SLOT_NAME[pos], false, { reasons = {}, baseOnly = true, reason = info.fxReason }
+    end
+    local p = WornLowest(eq, it, ctx)
+    return nil, SLOT_NAME[p or positions[1]], true, { reason = info.fxReason }
+  end
   if not pct then
     if blocked then
       local p = WornLowest(eq, it, ctx)
@@ -951,7 +1057,422 @@ function Sim:UpgradeDelta(invSlot, fromIlvl, toIlvl, profile)
 end
 
 ---------------------------------------------------------------------------
--- Best gear (hill climb with single and paired moves)
+-- Best gear: exhaustive-ish search over everything you own (worn + carried)
+---------------------------------------------------------------------------
+local CAND_PER_SLOT = 10
+local EPS_CLIMB = 1e-7
+local PAIR_TOP = 30
+
+-- weighted linear score of one item (used only to order and cap candidates and to seed the search)
+local function Lin(ctx, it)
+  local c = Contrib(ctx, it)
+  local w = ctx.w
+  local v = w.primary * c.prim + w.crit * c.crit + w.haste * c.haste + w.mastery * c.mastery + w.vers * c.vers
+  if c.extra ~= 0 then v = v + c.extra / (100 * DAMP) * (ctx.v0 or 0) end
+  return v
+end
+
+local function SlotLocked(eq, pos)
+  local e = eq[pos]
+  return e and e.info.check and true or false
+end
+
+-- Every item you could wear (worn items are ordinary pool members: they may move or be put back).
+local uidCounter = 0
+local function BuildPool(ctx, eq, bags)
+  local pool, seen = {}, {}
+  local function add(it)
+    if it and not seen[it] then
+      seen[it] = true
+      uidCounter = uidCounter + 1
+      it.uid = uidCounter
+      it.skey = tostring(it.link)
+      pool[#pool + 1] = it
+    end
+  end
+  for _, p in ipairs(POS_ORDER) do
+    local e = eq[p]
+    if e and not e.info.check then add(e) end
+  end
+  for _, it in ipairs(bags.all) do
+    if not (it.info.pending) then add(it) end
+  end
+  -- a start-independent estimate of your total weighted stats, to turn "% of output" effects into stat units
+  ctx.v0 = nil
+  local L, used = {}, {}
+  for _, pos in ipairs(ALLPOS) do
+    local best, bs
+    for _, it in ipairs(pool) do
+      if not used[it] then
+        for _, p in ipairs(SearchPositions(it, ctx)) do
+          if p == pos then
+            local v = Lin(ctx, it)
+            if not bs or v > bs or (v == bs and it.skey < best.skey) then best, bs = it, v end
+            break
+          end
+        end
+      end
+    end
+    if best then L[pos] = best; used[best] = true end
+  end
+  local v0 = Value(ctx, (Eval(ctx, L)))
+  if not v0 or v0 <= 0 then v0 = Value(ctx, ctx.base) end
+  ctx.v0 = v0
+  return pool
+end
+
+local function BuildCands(ctx, eq, pool)
+  local posCands = {}
+  local lin = {}
+  for _, it in ipairs(pool) do lin[it] = Lin(ctx, it) end
+  local function cmp(a, b)
+    local la, lb = lin[a], lin[b]
+    if la ~= lb then return la > lb end
+    return a.skey < b.skey
+  end
+  for _, pos in ipairs(ALLPOS) do
+    local list = {}
+    for _, it in ipairs(pool) do
+      for _, p in ipairs(SearchPositions(it, ctx)) do
+        if p == pos then list[#list + 1] = it; break end
+      end
+    end
+    table.sort(list, cmp)
+    local keep, kept = {}, {}
+    for i = 1, min(CAND_PER_SLOT, #list) do keep[#keep + 1] = list[i]; kept[list[i]] = true end
+    if IS_TIER[pos] and ctx.setID then
+      local n = 0
+      for _, it in ipairs(list) do
+        if not kept[it] and IsTierPiece(ctx, it, pos) and n < 2 then keep[#keep + 1] = it; kept[it] = true; n = n + 1 end
+      end
+    end
+    posCands[pos] = keep
+  end
+  return posCands, lin
+end
+
+local function PosOK(it, pos, ctx)
+  for _, p in ipairs(SearchPositions(it, ctx)) do
+    if p == pos then return true end
+  end
+  return false
+end
+
+local function Signature(L)
+  local t = {}
+  for i, p in ipairs(ALLPOS) do t[i] = L[p] and L[p].uid or 0 end
+  return table.concat(t, ",")
+end
+
+-- Hill climb: best single move or best pair of moves, repeated to convergence.
+local function Climb(S, L)
+  local ctx, pool, score = S.ctx, S.pool, S.score
+  local tot, tier = Eval(ctx, L)
+  local cur = score(tot, tier)
+  for _ = 1, 60 do
+    local inL = {}
+    for _, it in pairs(L) do inL[it] = true end
+    local moves = {}
+    local bestS, bestL, bestT, bestTr = cur + EPS_CLIMB, nil, nil, nil
+    for _, it in ipairs(pool) do
+      if not inL[it] then
+        for _, pos in ipairs(SearchPositions(it, ctx)) do
+          local L2 = Apply(L, it, pos, ctx)
+          if L2 then
+            local t2, tr2 = EvalFrom(ctx, L, tot, tier, L2)
+            local sc = score(t2, tr2)
+            moves[#moves + 1] = { it = it, pos = pos, L = L2, s = sc, i = #moves + 1 }
+            if sc > bestS and Valid(L2, ctx) then bestS, bestL, bestT, bestTr = sc, L2, t2, tr2 end
+          end
+        end
+      end
+    end
+    table.sort(moves, function(a, b) if a.s ~= b.s then return a.s > b.s end return a.i < b.i end)
+    local top = min(PAIR_TOP, #moves)
+    for i = 1, top do
+      local m1 = moves[i]
+      for j = i + 1, top do
+        local m2 = moves[j]
+        if m2.pos ~= m1.pos and m2.it ~= m1.it then
+          local L3 = Apply(m1.L, m2.it, m2.pos, ctx)
+          if L3 and Valid(L3, ctx) then
+            local t3, tr3 = EvalFrom(ctx, L, tot, tier, L3)
+            local sc = score(t3, tr3)
+            if sc > bestS then bestS, bestL, bestT, bestTr = sc, L3, t3, tr3 end
+          end
+        end
+      end
+    end
+    if not bestL then break end
+    L, tot, tier, cur = bestL, bestT, bestTr, bestS
+  end
+  return L, cur
+end
+
+-- Exhaustive: every pair of candidates for two interchangeable slots (rings, trinkets).
+local function PairPass(S, L, posA, posB)
+  local ctx, eq, score = S.ctx, S.eq, S.score
+  if SlotLocked(eq, posA) or SlotLocked(eq, posB) then return L end
+  local list, seen = {}, {}
+  for _, pos in ipairs({ posA, posB }) do
+    for _, it in ipairs(S.posCands[pos] or {}) do
+      if not seen[it] then seen[it] = true; list[#list + 1] = it end
+    end
+  end
+  local bestL, bestS = L, score(Eval(ctx, L))
+  for i = 1, #list do
+    for j = i + 1, #list do
+      local a, b = list[i], list[j]
+      local L3
+      if PosOK(a, posA, ctx) and PosOK(b, posB, ctx) then
+        L3 = Copy(L); L3[posA], L3[posB] = a, b
+      elseif PosOK(b, posA, ctx) and PosOK(a, posB, ctx) then
+        L3 = Copy(L); L3[posA], L3[posB] = b, a
+      end
+      if L3 then
+        -- the two chosen items may currently sit elsewhere in the pair; they are overwritten above
+        local t3, tr3 = Eval(ctx, L3)
+        local sc = score(t3, tr3)
+        if sc > bestS + EPS_CLIMB and Valid(L3, ctx) then bestL, bestS = L3, sc end
+      end
+    end
+  end
+  return bestL
+end
+
+-- Weapons as one unit: every main hand with every off hand (or none).
+local function WeaponPass(S, L)
+  local ctx, eq, score = S.ctx, S.eq, S.score
+  if SlotLocked(eq, 16) or SlotLocked(eq, 17) then return L end
+  local bestL, bestS = L, score(Eval(ctx, L))
+  local ohs = { false }
+  for _, it in ipairs(S.posCands[17] or {}) do ohs[#ohs + 1] = it end
+  for _, mh in ipairs(S.posCands[16] or {}) do
+    for _, oh in ipairs(ohs) do
+      if oh ~= mh then
+        local L3 = Copy(L)
+        L3[16] = mh
+        L3[17] = oh or nil
+        local t3, tr3 = Eval(ctx, L3)
+        local sc = score(t3, tr3)
+        if sc > bestS + EPS_CLIMB and Valid(L3, ctx) then bestL, bestS = L3, sc end
+      end
+    end
+  end
+  return bestL
+end
+
+local function Search(S, L)
+  local best = L
+  for _ = 1, 10 do
+    best = Climb(S, best)
+    local before = S.score(Eval(S.ctx, best))
+    local L2 = PairPass(S, best, 11, 12)
+    L2 = PairPass(S, L2, 13, 14)
+    L2 = WeaponPass(S, L2)
+    if S.score(Eval(S.ctx, L2)) <= before + EPS_CLIMB then break end
+    best = L2
+  end
+  return best
+end
+
+-- seeds that do not depend on what you currently wear
+local function Starts(S)
+  local ctx, eq, posCands, lin = S.ctx, S.eq, S.posCands, S.lin
+  local function greedy(tierPick)
+    local L = {}
+    for _, pos in ipairs(POS_ORDER) do
+      if SlotLocked(eq, pos) then
+        L[pos] = eq[pos]
+      else
+        local pickList = posCands[pos] or {}
+        if tierPick and tierPick[pos] ~= nil then pickList = tierPick[pos] end
+        for _, it in ipairs(pickList) do
+          local used = false
+          for _, x in pairs(L) do if x == it then used = true; break end end
+          if not used then
+            local L2 = Copy(L); L2[pos] = it
+            if Valid(L2, ctx) then L = L2; break end
+          end
+        end
+      end
+    end
+    return L
+  end
+  local starts = { greedy(nil) }
+  if ctx.setID then
+    local withTier = {}
+    for _, pos in ipairs(TIER_SLOTS) do
+      if not SlotLocked(eq, pos) then
+        local bt, bn
+        for _, it in ipairs(posCands[pos] or {}) do
+          if IsTierPiece(ctx, it, pos) then bt = bt or it elseif not bn then bn = it end
+        end
+        if bt then withTier[#withTier + 1] = { pos = pos, tier = bt, non = bn, pen = bn and (lin[bn] - lin[bt]) or 0 } end
+      end
+    end
+    table.sort(withTier, function(a, b) if a.pen ~= b.pen then return a.pen < b.pen end return a.pos < b.pos end)
+    for k = 0, #withTier do
+      local pick = {}
+      for i, w in ipairs(withTier) do
+        if i <= k then pick[w.pos] = { w.tier } elseif w.non then pick[w.pos] = { w.non } end
+      end
+      starts[#starts + 1] = greedy(pick)
+    end
+  end
+  return starts
+end
+
+-- Full optimisation. Returns { L, score, ctx, eq, pool, posCands, tot0, tier0, ... }
+local function Optimize(ctx, eq, bags)
+  ResolveSet(ctx, eq, bags.all)
+  local pool = BuildPool(ctx, eq, bags)
+  local posCands, lin = BuildCands(ctx, eq, pool)
+  local tot0, tier0 = Eval(ctx, eq)
+  local vo = Value(ctx, tot0)
+  if vo <= 0 then vo = 1 end
+  local k = 100 * DAMP / vo
+  local function score(t, tr) return Value(ctx, t) * k + SetBonus(ctx, tr) + (t.extra or 0) end
+  local S = { ctx = ctx, eq = eq, pool = pool, posCands = posCands, lin = lin, score = score, tot0 = tot0, tier0 = tier0,
+    score0 = score(tot0, tier0) }
+
+  local starts = { Copy(eq) }
+  for _, L in ipairs(Starts(S)) do starts[#starts + 1] = L end
+  local seen, results = {}, {}
+  for _, L0 in ipairs(starts) do
+    local sig = Signature(L0)
+    if not seen[sig] then
+      seen[sig] = true
+      local L = Search(S, L0)
+      if Valid(L, ctx) then
+        local sc = score(Eval(ctx, L))
+        local diff = 0
+        for _, p in ipairs(ALLPOS) do if L[p] ~= eq[p] then diff = diff + 1 end end
+        results[#results + 1] = { L = L, s = sc, diff = diff, sig = Signature(L) }
+      end
+    end
+  end
+  table.sort(results, function(a, b)
+    if math.abs(a.s - b.s) > 1e-9 then return a.s > b.s end
+    if a.diff ~= b.diff then return a.diff < b.diff end
+    return a.sig < b.sig
+  end)
+  local L = results[1] and results[1].L or Copy(eq)
+
+  -- exact ties go to what you already wear (no pointless swaps between identical items)
+  for _, pos in ipairs(ALLPOS) do
+    local o = eq[pos]
+    if o and L[pos] ~= o and not SlotLocked(eq, pos) then
+      local inL = false
+      for _, x in pairs(L) do if x == o then inL = true; break end end
+      if not inL then
+        local Lr = Copy(L); Lr[pos] = o
+        if Valid(Lr, ctx) and score(Eval(ctx, Lr)) >= score(Eval(ctx, L)) - 1e-9 then L = Lr end
+      end
+    end
+  end
+
+  -- rings / trinkets / weapon hands are interchangeable: keep each item where it already is so every
+  -- swap is "bag item -> slot" and Equip all can apply the whole set in one pass
+  for _, pr in ipairs({ { 11, 12 }, { 13, 14 }, { 16, 17 } }) do
+    local a, b = L[pr[1]], L[pr[2]]
+    if a and b and a ~= b then
+      local now = (a == eq[pr[1]] and 1 or 0) + (b == eq[pr[2]] and 1 or 0)
+      local alt = (b == eq[pr[1]] and 1 or 0) + (a == eq[pr[2]] and 1 or 0)
+      if alt > now and PosOK(b, pr[1], ctx) and PosOK(a, pr[2], ctx) then
+        local Ls = Copy(L); Ls[pr[1]], Ls[pr[2]] = b, a
+        if Valid(Ls, ctx) then L = Ls end
+      end
+    end
+  end
+
+  S.L = L
+  S.total = score(Eval(ctx, L)) - S.score0
+  return S
+end
+
+---------------------------------------------------------------------------
+-- Explanations
+---------------------------------------------------------------------------
+local STAT_ORDER = { "prim", "crit", "haste", "mastery", "vers" }
+
+local function StatDiffs(ctx, a, b)
+  local sa = a and StOf(a, ctx.primKey) or { prim = 0, crit = 0, haste = 0, mastery = 0, vers = 0 }
+  local sb = b and StOf(b, ctx.primKey) or { prim = 0, crit = 0, haste = 0, mastery = 0, vers = 0 }
+  local out = {}
+  for _, k in ipairs(STAT_ORDER) do
+    local x = (sa[k] or 0) - (sb[k] or 0)
+    local d = (x >= 0) and floor(x + 0.5) or -floor(-x + 0.5)
+    if d ~= 0 then out[#out + 1] = { label = (k == "prim") and ctx.primKey or k, d = d, k = k } end
+  end
+  return out
+end
+
+local function DiffText(ctx, a, b, maxN)
+  local d = StatDiffs(ctx, a, b)
+  -- primary first, then the secondaries by size
+  table.sort(d, function(x, y)
+    if (x.k == "prim") ~= (y.k == "prim") then return x.k == "prim" end
+    if math.abs(x.d) ~= math.abs(y.d) then return math.abs(x.d) > math.abs(y.d) end
+    return x.k < y.k
+  end)
+  local parts = {}
+  for i = 1, min(maxN or 4, #d) do parts[i] = fmt("%+d %s", d[i].d, d[i].label) end
+  return table.concat(parts, ", ")
+end
+
+local function BonusLevel(n) return n >= 4 and 4 or (n >= 2 and 2 or 0) end
+
+local function TierPhrase(tier0, tierF)
+  local l0, lf = BonusLevel(tier0), BonusLevel(tierF)
+  if lf > l0 then return fmt("gains %d-piece", lf) end
+  if lf < l0 then return fmt("loses %d-piece", l0) end
+  if lf > 0 then return fmt("keeps %d-piece", lf) end
+  return nil
+end
+
+-- % of output the special effect of `it` is worth inside loadout L (nil when it has no estimated effect)
+local function EffectWorth(ctx, L, it)
+  if not it or not it.info.fx then return nil end
+  local Lw = Copy(L)
+  local stripped = NoFx(it)
+  local found = false
+  for p, x in pairs(L) do
+    if x == it then Lw[p] = stripped; found = true end
+  end
+  if not found then return nil end
+  local t1, tr1 = Eval(ctx, L)
+  local t2, tr2 = Eval(ctx, Lw)
+  return Pct(ctx, t1, tr1, t2, tr2)
+end
+
+local function WhyText(ctx, newIt, oldIt, tier0, tierF, L)
+  local parts = {}
+  local d = DiffText(ctx, newIt, oldIt, 4)
+  if d ~= "" then parts[#parts + 1] = d end
+  if newIt and newIt.info.check then
+    parts[#parts + 1] = "upgrade even before its effect"
+  elseif newIt and newIt.info.fx then
+    local w = EffectWorth(ctx, L, newIt)
+    if w then parts[#parts + 1] = fmt("effect ~%+.1f%%", w) end
+  end
+  local touchesTier = false
+  for _, it in ipairs({ newIt or false, oldIt or false }) do
+    if it and it.info.setID and ctx.setID and it.info.setID == ctx.setID and (it.ilvl or 0) >= TIER_MIN_ILVL
+      and LOC_POS[it.info.equipLoc] and IS_TIER[LOC_POS[it.info.equipLoc][1]] then touchesTier = true end
+  end
+  if touchesTier then
+    local tp = TierPhrase(tier0, tierF)
+    if tp then parts[#parts + 1] = tp end
+  end
+  local text = table.concat(parts, ", ")
+  -- "stats, ...; keeps 4-piece" reads better with a semicolon before the tier note
+  text = text:gsub(", (keeps %d%-piece)$", "; %1"):gsub(", (gains %d%-piece)$", "; %1"):gsub(", (loses %d%-piece)$", "; %1")
+  return text
+end
+
+---------------------------------------------------------------------------
+-- Best gear result
 ---------------------------------------------------------------------------
 local function SwapEntry(pos, fin, orig)
   local e = { slot = pos, slotName = SLOT_NAME[pos] }
@@ -959,6 +1480,7 @@ local function SwapEntry(pos, fin, orig)
   if fin then
     e.to, e.toIlvl, e.name, e.quality = fin.link, fin.ilvl, fin.info.name, fin.info.quality
     e.bag, e.bagSlot = fin.bag, fin.bagSlot
+    e.itemID = fin.info.itemID
   end
   return e
 end
@@ -976,82 +1498,41 @@ function Sim:BestGear(specID, profile, opts)
 
   local eq = Equipped()
   local bags = BagGear()
-  ResolveSet(ctx, eq, bags.list)
-
-  -- candidates: bag items (capped) + equipped items (they can be put back after being displaced)
-  local cands = {}
-  for i = 1, min(60, #bags.list) do cands[#cands + 1] = bags.list[i] end
-  for _, pos in ipairs(POS_ORDER) do
-    local e = eq[pos]
-    if e and not e.info.check then cands[#cands + 1] = e end
-  end
-
-  local L0 = Copy(eq)
-  local tot0, tier0 = Eval(ctx, L0)
-  local L = Copy(L0)
-
+  local D = Optimize(ctx, eq, bags)
+  local L = D.L
+  local tot0, tier0 = D.tot0, D.tier0
   local function PctOf(Lx)
     local t, tr = Eval(ctx, Lx)
-    return Pct(ctx, t, tr, tot0, tier0)
+    return D.score(t, tr) - D.score0
   end
+  local L0 = eq
 
-  for _ = 1, 24 do
-    local curPct = PctOf(L)
-    local moves = {}
-    for _, it in ipairs(cands) do
-      for _, pos in ipairs(Positions(it, ctx)) do
-        if L[pos] ~= it then
-          local L2 = Apply(L, it, pos, ctx)
-          if L2 then moves[#moves + 1] = { it = it, pos = pos, L = L2 } end
-        end
-      end
-    end
-    local bestL, bestPct = nil, curPct + EPS_PCT
-    for _, m in ipairs(moves) do
-      if Valid(m.L, ctx) then
-        local p = PctOf(m.L)
-        if p > bestPct then bestL, bestPct = m.L, p end
-      end
-    end
-    for i = 1, #moves do
-      local m1 = moves[i]
-      for j = i + 1, #moves do
-        local m2 = moves[j]
-        if m2.pos ~= m1.pos and m2.it ~= m1.it then
-          local L3 = Apply(m1.L, m2.it, m2.pos, ctx)
-          if L3 and Valid(L3, ctx) then
-            local p = PctOf(L3)
-            if p > bestPct then bestL, bestPct = L3, p end
-          end
-        end
-      end
-    end
-    if not bestL then break end
-    L = bestL
-  end
-
-  -- report: bag items now worn, and items that were worn and left
+  -- report: items now worn that were not worn there before, and items that were worn and left
   local swaps, byPos = {}, {}
   local weaponChanged = false
+  local totFinal, tierFinal = Eval(ctx, L)
   for _, pos in ipairs(POS_ORDER) do
     local fin, orig = L[pos], eq[pos]
     if fin ~= orig then
-      if fin and fin.bag then
+      if fin then
         local e = SwapEntry(pos, fin, orig)
         e.check = false
+        if fin.info.check then e.baseOnly = true end
+        if fin.pos0 then e.fromSlot = fin.pos0; e.bag, e.bagSlot = nil, nil end
+        e.why = WhyText(ctx, fin, orig, tier0, tierFinal, L)
         swaps[#swaps + 1] = e
         byPos[pos] = e
         if pos == 16 or pos == 17 then weaponChanged = true end
-      elseif not fin and orig and (pos == 17) then
+      elseif orig and pos == 17 then
         local e = SwapEntry(pos, nil, orig)
         e.check, e.removed, e.pct = false, true, 0
+        e.why = "two-hander replaces both hands"
         swaps[#swaps + 1] = e
         byPos[pos] = e
         weaponChanged = true
       end
     end
   end
-  local totFinal, tierFinal = Eval(ctx, L)
   for _, e in ipairs(swaps) do
     if not e.removed then
       local isWeapon = e.slot == 16 or e.slot == 17
@@ -1088,21 +1569,26 @@ function Sim:BestGear(specID, profile, opts)
     if any then e.estimate, e.estimateReasons = true, reasons end
   end
 
-  -- special-effect items: listed, never counted
+  -- special-effect items that could not be valued and did not win on base stats: listed, never counted
+  local chosen = {}
+  for _, it in pairs(L) do chosen[it] = true end
   for _, it in ipairs(bags.checks) do
-    local pos, low
-    for _, p in ipairs(Positions(it, ctx)) do
-      if not byPos[p] then
-        local e = L[p]
-        local lv = e and e.ilvl or 0
-        if not low or lv < low then pos, low = p, lv end
+    if not chosen[it] then
+      local pos, low
+      for _, p in ipairs(Positions(it, ctx)) do
+        if not byPos[p] then
+          local e = L[p]
+          local lv = e and e.ilvl or 0
+          if not low or lv < low then pos, low = p, lv end
+        end
       end
-    end
-    if pos and (it.ilvl or 0) > low then
-      local e = SwapEntry(pos, it, L[pos])
-      e.check, e.pct = true, nil
-      swaps[#swaps + 1] = e
-      byPos[pos] = e
+      if pos and (it.ilvl or 0) > low then
+        local e = SwapEntry(pos, it, L[pos])
+        e.check, e.pct = true, nil
+        e.reason = it.info.fxReason
+        swaps[#swaps + 1] = e
+        byPos[pos] = e
+      end
     end
   end
 
@@ -1123,6 +1609,7 @@ function Sim:BestGear(specID, profile, opts)
     res.expires = (GetTime and GetTime() or 0) + 2
   end
   cache.best[key] = res
+  cache.bestData[key] = D
   return res
 end
 
@@ -1134,6 +1621,162 @@ function Sim:KeepsSlot(invSlot)
     if s.slot == invSlot and not s.check then return false end
   end
   return true
+end
+
+-- Items Best gear takes out of your bags, with their upgrade track (for the crest planner).
+function Sim:ChosenBagItems(profile)
+  local out = {}
+  if not self:Ready() then return out end
+  local ok, res = pcall(self.BestGear, self, nil, profile)
+  if not ok or not res then return out end
+  for _, s in ipairs(res.swaps) do
+    if s.to and not s.check and not s.removed then
+      local info = ItemInfo(s.to)
+      if info then
+        out[#out + 1] = { slot = s.slot, link = s.to, name = s.name, ilvl = s.toIlvl, itemID = info.itemID, bag = s.bag,
+          track = info.track, trackCur = info.trackCur, trackTop = info.trackTop, equipLoc = info.equipLoc }
+      end
+    end
+  end
+  return out
+end
+
+-- % change from raising the Best-gear item in `slot` from one item level to another (relative to the final set).
+function Sim:ChosenUpgradeDelta(slot, fromIlvl, toIlvl, profile)
+  if not self:Ready() then return 0 end
+  profile = Profile2(profile or self:Profile())
+  local okB = pcall(self.BestGear, self, nil, profile)
+  local D = okB and cache.bestData[tostring(CurrentSpecID()) .. ":" .. profile]
+  if not D then return 0 end
+  local it = D.L[slot]
+  fromIlvl, toIlvl = tonumber(fromIlvl) or (it and it.ilvl), tonumber(toIlvl)
+  if not it or not toIlvl or toIlvl == fromIlvl then return 0 end
+  local ctx = D.ctx
+  local t1, tr1 = Eval(ctx, D.L)
+  local L2 = Copy(D.L)
+  L2[slot] = Scaled(it, ILVL_GROWTH ^ (toIlvl - fromIlvl))
+  local t2, tr2 = Eval(ctx, L2)
+  return Pct(ctx, t2, tr2, t1, tr1)
+end
+
+-- Carried items with an upgrade track that Best gear does NOT take (candidates for "upgrade this one instead").
+function Sim:UpgradableBagItems()
+  local out = {}
+  if not self:Ready() then return out end
+  local ok, res = pcall(self.BestGear, self)
+  if not ok or not res then return out end
+  local profile = res.profile
+  local D = cache.bestData[tostring(CurrentSpecID()) .. ":" .. profile]
+  local chosen = {}
+  if D then for _, it in pairs(D.L) do chosen[it] = true end end
+  for _, it in ipairs(BagGear().all) do
+    local info = it.info
+    if not chosen[it] and info.track and info.trackCur and info.trackTop and info.trackCur < info.trackTop then
+      out[#out + 1] = { link = it.link, name = info.name, ilvl = it.ilvl, itemID = info.itemID, track = info.track,
+        trackCur = info.trackCur, trackTop = info.trackTop, equipLoc = info.equipLoc }
+    end
+  end
+  return out
+end
+
+-- % you would gain by wearing this carried item upgraded to `toIlvl` in its best slot (vs what you wear now).
+-- Returns pct, invSlot.
+function Sim:BagUpgradeDelta(link, toIlvl, profile)
+  if not self:Ready() then return nil end
+  profile = Profile2(profile or self:Profile())
+  local ctx = GetCtx(CurrentSpecID(), profile)
+  if not ctx then return nil end
+  local eq = Equipped()
+  local bags = BagGear()
+  local found
+  for _, it in ipairs(bags.all) do if it.link == link then found = it; break end end
+  if not found then return nil end
+  ResolveSet(ctx, eq, bags.all)
+  local tot0, tier0 = Eval(ctx, eq)
+  toIlvl = tonumber(toIlvl) or found.ilvl
+  local it = Scaled(found, ILVL_GROWTH ^ (toIlvl - (found.ilvl or toIlvl)))
+  local pct, pos = BestPlacement(ctx, eq, tot0, tier0, it)
+  return pct, pos
+end
+
+---------------------------------------------------------------------------
+-- /gsc compare
+---------------------------------------------------------------------------
+local function ItemLabel(it)
+  if not it then return "empty" end
+  return fmt("%s (%d)", tostring(it.info.name or "?"), it.ilvl or 0)
+end
+
+function Sim:PrintCompare()
+  if not self:Ready() then Say("gear sim isn't ready (no spec yet).") return end
+  local sid, prof = CurrentSpecID(), self:Profile()
+  local ok, res = pcall(self.BestGear, self, sid, prof)
+  local D = ok and res and cache.bestData[tostring(sid) .. ":" .. prof]
+  if not D then Say("nothing to compare yet.") return end
+  local ctx, L, eq = D.ctx, D.L, D.eq
+  local totF, trF = Eval(ctx, L)
+  local scoreF = D.score(totF, trF)
+  Say(fmt("%s, %s: final set %+.2f%% vs what you wear now (tier pieces %d -> %d)", self:SpecName(sid),
+    PROFILE_LABEL[prof] or prof, scoreF - D.score0, D.tier0 or 0, trF))
+  local n = 0
+  for _, pos in ipairs(POS_ORDER) do
+    if L[pos] ~= eq[pos] then
+      n = n + 1
+      Say(fmt("  vs now, %s: %s instead of %s: %s", SLOT_NAME[pos], ItemLabel(L[pos]), ItemLabel(eq[pos]),
+        DiffText(ctx, L[pos], eq[pos], 5)))
+    end
+  end
+  if n == 0 then Say("  the final set is what you wear now.") end
+
+  -- best alternative differing from the final set in at most two slots
+  local inL = {}
+  for _, it in pairs(L) do inL[it] = true end
+  local moves = {}
+  for _, it in ipairs(D.pool) do
+    if not inL[it] then
+      for _, pos in ipairs(SearchPositions(it, ctx)) do
+        local L2 = Apply(L, it, pos, ctx)
+        if L2 then moves[#moves + 1] = { it = it, pos = pos, L = L2 } end
+      end
+    end
+  end
+  local function diffCount(L2)
+    local c = 0
+    for _, p in ipairs(ALLPOS) do if L2[p] ~= L[p] then c = c + 1 end end
+    return c
+  end
+  local best, bestS
+  local function consider(L2)
+    if diffCount(L2) <= 2 and Valid(L2, ctx) then
+      local t, tr = EvalFrom(ctx, L, totF, trF, L2)
+      local sc = D.score(t, tr)
+      if not bestS or sc > bestS then best, bestS = L2, sc end
+    end
+  end
+  for i = 1, #moves do
+    consider(moves[i].L)
+    for j = i + 1, #moves do
+      local m1, m2 = moves[i], moves[j]
+      if m1.pos ~= m2.pos and m1.it ~= m2.it then
+        local L3 = Apply(m1.L, m2.it, m2.pos, ctx)
+        if L3 then consider(L3) end
+      end
+    end
+  end
+  if not best then
+    Say("no alternative that differs in one or two slots.")
+    return
+  end
+  local tA = select(2, Eval(ctx, best))
+  Say(fmt("best alternative (%d slot%s differ): %+.2f%% vs now, %+.2f%% vs the final set (tier pieces %d)",
+    diffCount(best), diffCount(best) == 1 and "" or "s", bestS - D.score0, bestS - scoreF, tA))
+  for _, pos in ipairs(POS_ORDER) do
+    if best[pos] ~= L[pos] then
+      Say(fmt("  %s: %s instead of %s: %s", SLOT_NAME[pos], ItemLabel(best[pos]), ItemLabel(L[pos]),
+        DiffText(ctx, best[pos], L[pos], 5)))
+    end
+  end
+  Say(fmt("final set is %+.2f%% better than that alternative.", scoreF - bestS))
 end
 
 ---------------------------------------------------------------------------
@@ -1165,7 +1808,11 @@ function Sim:EquipAll(result, opts)
   for _, s in ipairs(result and result.swaps or {}) do
     if s.to and not s.removed and (not s.check or includeCheck) then steps[#steps + 1] = s end
   end
-  table.sort(steps, function(a, b) return a.slot < b.slot end)
+  table.sort(steps, function(a, b)
+    if (a.fromSlot and true or false) ~= (b.fromSlot and true or false) then return not a.fromSlot end
+    return a.slot < b.slot
+  end)
+  for _, st in ipairs(steps) do st.retried = nil end
   if #steps == 0 then
     Say("nothing to equip.")
     return false
@@ -1187,7 +1834,11 @@ function Sim:EquipAll(result, opts)
     local s = steps[i]
     if not s then return finish() end
     local bag, slot = FindInBags(s.to)
-    if not bag then
+    if not bag and not s.retried and i < #steps + 1 then
+      -- it may be worn elsewhere until a later step frees it: try again at the end
+      s.retried = true
+      steps[#steps + 1] = s
+    elseif not bag then
       Say("couldn't find " .. tostring(s.name or s.to) .. " in your bags, skipped.")
     else
       if C_Container then pcall(C_Container.PickupContainerItem, bag, slot) end
@@ -1221,25 +1872,63 @@ local function GroupNeed(info, ctxDual)
   return 1
 end
 
-local function Lin(ctx, it)
-  local s = StOf(it, ctx.primKey)
-  local w = ctx.w
-  local v = w.primary * s.prim + w.crit * s.crit + w.haste * s.haste + w.mastery * s.mastery + w.vers * s.vers
-  local fx = it.info.fx and FxOf(it, ctx)
-  if fx then
-    local f = it.scale or 1
-    v = v + f * (w.primary * fx.s.prim + w.crit * fx.s.crit + w.haste * fx.s.haste + w.mastery * fx.s.mastery
-      + w.vers * fx.s.vers)
-    if fx.extra ~= 0 then
-      -- a % of output expressed in the same weighted-rating units as the rest
-      if not ctx.v0 then
-        local t = Eval(ctx, Equipped())
-        ctx.v0 = Value(ctx, t)
-      end
-      v = v + f * fx.extra / (100 * DAMP) * ctx.v0
-    end
+local function IsPvP(info)
+  if info.pvp then return true end
+  local n = tostring(info.name or "")
+  return n:find("Gladiator's", 1, true) or n:find("Combatant's", 1, true) or n:find("Aspirant's", 1, true)
+end
+
+-- fresh look at the tooltip of a carried item: does it have any Equip/Use/Chance-on-hit text?
+local function BagItemHasEffectText(it)
+  local data
+  if it.bag and it.bagSlot and C_TooltipInfo and C_TooltipInfo.GetBagItem then
+    data = try(C_TooltipInfo.GetBagItem, it.bag, it.bagSlot)
   end
-  return v
+  if ScanLines(data).hasEffect then return true end
+  if C_TooltipInfo and C_TooltipInfo.GetHyperlink then
+    data = try(C_TooltipInfo.GetHyperlink, it.link)
+    if ScanLines(data).hasEffect then return true end
+  end
+  return false
+end
+
+local function Dominates(o, it)
+  -- o is at least as good as it in every stat and item level
+  if (o.ilvl or 0) < (it.ilvl or 0) then return false, false end
+  local a, b = o.info.stats, it.info.stats
+  local strict = (o.ilvl or 0) > (it.ilvl or 0)
+  for _, k in ipairs({ "str", "agi", "int", "crit", "haste", "mastery", "vers" }) do
+    if (a[k] or 0) < (b[k] or 0) then return false, false end
+    if (a[k] or 0) > (b[k] or 0) then strict = true end
+  end
+  return true, strict
+end
+
+function Sim:VendorIgnoreCount()
+  local ign = DB() and DB().vendorIgnore
+  local n = 0
+  for _, v in pairs(ign or {}) do if v then n = n + 1 end end
+  return n
+end
+
+function Sim:IsVendorIgnored(itemID)
+  local ign = DB() and DB().vendorIgnore
+  return (ign and itemID and ign[itemID]) and true or false
+end
+
+function Sim:ToggleVendorIgnore(itemID)
+  local db = DB()
+  if not db or not itemID then return false end
+  db.vendorIgnore = db.vendorIgnore or {}
+  if db.vendorIgnore[itemID] then db.vendorIgnore[itemID] = nil else db.vendorIgnore[itemID] = true end
+  cache.vendor = nil
+  return db.vendorIgnore[itemID] and true or false
+end
+
+function Sim:ClearVendorIgnore()
+  local db = DB()
+  if db then db.vendorIgnore = {} end
+  cache.vendor = nil
 end
 
 function Sim:VendorList()
@@ -1258,7 +1947,10 @@ function Sim:VendorList()
   if #ctxs == 0 then return out end
   local eq = Equipped()
   local bags = BagGear()
-  for _, c in ipairs(ctxs) do ResolveSet(c, eq, bags.list) end
+  for _, c in ipairs(ctxs) do
+    ResolveSet(c, eq, bags.all)
+    if not c.v0 then c.v0 = Value(c, (Eval(c, eq))) end
+  end
 
   local base = {}
   for _, c in ipairs(ctxs) do
@@ -1271,7 +1963,29 @@ function Sim:VendorList()
     local info = it.info
     -- Items whose value rests on a special-effect estimate are never called safe to vendor
     -- (an assumed proc rate could undervalue them); they stay "check yourself" here.
-    local skip = info.check or info.setID or not info.gear or info.fx
+    local skip = info.check or info.setID or not info.gear or info.fx or info.hasEffect or info.hasUse
+      or (it.ilvl or 0) < 200 or self:IsVendorIgnored(info.itemID)
+    if not skip and BagItemHasEffectText(it) then skip = true end
+    if not skip and IsPvP(info) then
+      -- PvP gear: only listed when another PvP item for the slot is at least as good in every way
+      local group, need, doms = GroupKey(info), GroupNeed(info, dual), 0
+      local pool = {}
+      for _, e in pairs(eq) do pool[#pool + 1] = e end
+      for _, o in ipairs(bags.all) do pool[#pool + 1] = o end
+      local domName
+      for _, o in ipairs(pool) do
+        if o ~= it and IsPvP(o.info) and GroupKey(o.info) == group and not o.info.check then
+          local ok, strict = Dominates(o, it)
+          if ok and (strict or o.pos0 or o.order < it.order) then doms = doms + 1; domName = o.info.name end
+        end
+      end
+      if doms >= need then
+        out[#out + 1] = { bag = it.bag, bagSlot = it.bagSlot, link = it.link, name = info.name, quality = info.quality,
+          ilvl = it.ilvl, itemID = info.itemID, action = info.alt and "alt" or "vendor",
+          reason = fmt("PvP item: your %s is at least as good in every way", tostring(domName or "other PvP item")) }
+      end
+      skip = true
+    end
     if not skip then
       local group = GroupKey(info)
       local maxIl = MaxIlvl(info)
@@ -1337,7 +2051,7 @@ function Sim:VendorList()
 
       if reason then
         out[#out + 1] = { bag = it.bag, bagSlot = it.bagSlot, link = it.link, name = info.name, quality = info.quality,
-          ilvl = it.ilvl, reason = reason, action = info.alt and "alt" or "vendor" }
+          ilvl = it.ilvl, itemID = info.itemID, reason = reason, action = info.alt and "alt" or "vendor" }
       end
     end
   end
@@ -1348,24 +2062,62 @@ end
 ---------------------------------------------------------------------------
 -- Tooltip line
 ---------------------------------------------------------------------------
+local EM = "\226\128\148"
+
+-- tooltip of an item you are wearing: what its estimated effect is worth
+local function EquippedLine(link)
+  local eq = Equipped()
+  local it
+  for _, p in ipairs(POS_ORDER) do
+    if eq[p] and eq[p].link == link then it = eq[p]; break end
+  end
+  if not it then return nil, false end
+  local info = it.info
+  if info.check then
+    return { "GearScout: equipped " .. EM .. " effect can't be valued (" .. tostring(info.fxReason or "unknown reason") .. ")",
+      1, 0.82, 0.3 }, true
+  end
+  if not info.fx then return nil, true end
+  local sid = CurrentSpecID()
+  local ctx = sid and GetCtx(sid, Sim:Profile())
+  if not ctx then return nil, true end
+  ResolveSet(ctx, eq, BagGear().all)
+  local w = EffectWorth(ctx, eq, it)
+  if not w then return nil, true end
+  local fx = FxOf(it, ctx)
+  local txt = fmt("GearScout: equipped %s effect worth about %+.1f%% (estimate", EM, w)
+  if fx and #fx.reasons > 0 then txt = txt .. ": " .. table.concat(fx.reasons, ", ") end
+  return { txt .. ")", 0.45, 0.9, 0.45 }, true
+end
+
 local function TipFor(link)
   local key = link
   local c = cache.tip[key]
   if c ~= nil then return c or nil end
+  local eqLine, isEq = EquippedLine(link)
+  if isEq then
+    cache.tip[key] = eqLine or false
+    return eqLine
+  end
   local st, slotName, check, est1 = Sim:ItemDelta(link, "st")
   local aoe, slot2, check2, est2 = Sim:ItemDelta(link, "aoe")
   local line
   local est = est1 or est2
   if check or check2 then
-    line = { "GearScout: special effect, check yourself", 1, 0.82, 0.3 }
+    local why = (est1 and est1.reason) or (est2 and est2.reason)
+    line = { "GearScout: special effect, check yourself" .. (why and (" (" .. why .. ")") or ""), 1, 0.82, 0.3 }
   elseif st or aoe then
     local a, b = st or 0, aoe or 0
-    if max(a, b) < 0.05 then
+    if est and est.baseOnly then
+      line = { fmt("GearScout: %+.1f%% (single target) / %+.1f%% (multi-target) from base stats: upgrade even before its effect",
+        a, b), 0.45, 0.9, 0.45 }
+      if est.reason then line.note = { "Effect not valued: " .. est.reason, 0.6, 0.6, 0.6 } end
+    elseif max(a, b) < 0.05 then
       line = { "GearScout: worse", 0.55, 0.55, 0.55 }
     else
       line = { fmt("GearScout: %+.1f%% (single target) / %+.1f%% (multi-target)", a, b), 0.45, 0.9, 0.45 }
     end
-    if line and est then
+    if line and est and not est.baseOnly then
       local reasons, seen = {}, {}
       for _, e in ipairs({ est1 or false, est2 or false }) do
         for _, r in ipairs(e and e.reasons or {}) do
@@ -1432,19 +2184,27 @@ function Sim:PrintSim()
   for _, s in ipairs(res.swaps) do
     local detail
     if s.removed then detail = "removed (two-hander)"
-    elseif s.check then detail = "special effect, check yourself"
+    elseif s.check then detail = "special effect, check yourself (" .. tostring(s.reason or "effect can't be valued") .. ")"
+    elseif s.baseOnly then detail = fmt("%+.1f%% upgrade even before its effect", s.pct or 0)
     else
       detail = fmt("%s%+.1f%%", s.estimate and "~" or "", s.pct or 0)
       if s.estimate and #(s.estimateReasons or {}) > 0 then detail = detail .. " (" .. table.concat(s.estimateReasons, ", ") .. ")" end
     end
     Say(fmt("  %s: %s (%s) -> %s (%s)  %s", s.slotName, s.fromName or "empty", s.fromIlvl or "-",
       s.name or "?", s.toIlvl or "-", detail))
+    if s.why and s.why ~= "" then Say("      " .. s.why) end
   end
 end
 
 -- Hook for a later build: your own measured damage (or healing) per second for a role, learned from the probe.
 -- nil means "unknown": Effects then falls back to the rough EffectData.dpsBaseline table.
 function Sim:OwnDPS(role)
+  -- The probe reads the damage meter, so it only knows damage: no healing numbers.
+  if role == "HEALER" then return nil end
+  local P = ns.Probe
+  if not (P and P.OwnDPS) then return nil end
+  local ok, v = pcall(P.OwnDPS, P, role)
+  if ok and type(v) == "number" and v > 0 then return v end
   return nil
 end
 
@@ -1469,7 +2229,7 @@ function Sim:PrintEffects(arg)
       Say("  could not read this item")
     else
       for _, line in ipairs(ns.Effects:Describe(an)) do Say("  " .. line) end
-      if an.ok and ctx then
+      if an.ok and not an.none and ctx then
         local okE, est = pcall(ns.Effects.Estimate, ns.Effects, an, { primKey = ctx.primKey, role = ctx.role, avgIlvl = ctx.avgIlvl })
         Say("  estimate: " .. ((okE and ns.Effects:DescribeEstimate(est)) or "none"))
       end
