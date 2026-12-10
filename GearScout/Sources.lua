@@ -78,14 +78,15 @@ function GS:AddVaultLootTask(tasks)
           ilvls[#ilvls + 1] = ilvl
           if g then
             local name = link:match("%[(.-)%]") or slot
-            steps[#steps + 1] = fmt("%s %s %d (+%d)", slot or "", name, ilvl or 0, g)
+            local sn = self:SimNote(link)
+            steps[#steps + 1] = fmt("%s %s %d (+%d)%s", slot or "", name, ilvl or 0, g, sn and (", " .. sn) or "")
             if g > best then best, bestName = g, name end
           end
         end
       end
     end
   end
-  table.sort(steps, function(a, b) return (tonumber(a:match("%+(%d+)%)$")) or 0) > (tonumber(b:match("%+(%d+)%)$")) or 0) end)
+  table.sort(steps, function(a, b) return (tonumber(a:match("%(%+(%d+)%)")) or 0) > (tonumber(b:match("%(%+(%d+)%)")) or 0) end)
   tasks[#tasks + 1] = Eff({
     id = "vault_loot", cat = "vault", title = "Open your Great Vault", mins = 2, solo = true,
     value = max(ToAvg(best), 0.5), steps = steps,
@@ -142,7 +143,7 @@ function GS:AddWorldQuestTasks(tasks)
               local title = (C_TaskQuest.GetQuestInfoByQuestID and C_TaskQuest.GetQuestInfoByQuestID(qid))
                 or (C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(qid)) or ("Quest " .. qid)
               found[#found + 1] = { qid = qid, title = title, zone = mapName, slot = slot, ilvl = ilvl, gain = g,
-                weapon = isWeapon, item = link:match("%[(.-)%]") }
+                weapon = isWeapon, item = link:match("%[(.-)%]"), sim = self:SimNote(link) }
             end
           end
         end
@@ -161,8 +162,8 @@ function GS:AddWorldQuestTasks(tasks)
       id = "wq_" .. f.qid, cat = "loot", solo = true, mins = wm, timingNote = own and "your avg" or nil,
       title = fmt("World quest: %s (%s %d)", f.title, f.slot or "?", f.ilvl or 0),
       value = ToAvg(f.gain),
-      detail = fmt("%s. Rewards %s: +%d over your %s.%s", f.zone or "?", f.item or "an item", f.gain, f.slot or "slot",
-        f.weapon and " Check the weapon type suits your spec." or ""),
+      detail = fmt("%s. Rewards %s: +%d over your %s%s.%s", f.zone or "?", f.item or "an item", f.gain, f.slot or "slot",
+        f.sim and (", " .. f.sim) or "", f.weapon and " Check the weapon type suits your spec." or ""),
     })
   end
 end
@@ -199,6 +200,33 @@ function GS:TierState()
   return { have = have, missing = missing, perPiece = per, slotIlvl = slotIlvl }
 end
 
+function GS:KilledBossesThisWeek()
+  local out = {}
+  if not GetNumSavedInstances or not GetSavedInstanceEncounterInfo then return out end
+  for i = 1, GetNumSavedInstances() do
+    local name, _, _, _, locked, _, _, isRaid, _, _, numEnc = GetSavedInstanceInfo(i)
+    if isRaid and locked and name == (D.raid and D.raid.name) then
+      for e = 1, numEnc or 0 do
+        local boss, _, isKilled = GetSavedInstanceEncounterInfo(i, e)
+        if boss and isKilled then out[boss] = true end
+      end
+    end
+  end
+  return out
+end
+
+-- "+1.2% damage" text for one item from the sim, or nil.
+function GS:SimNote(link)
+  local S = ns.Sim
+  if not (S and S.Ready and S.ItemDelta) then return nil end
+  local okR, ready = pcall(S.Ready, S)
+  if not okR or not ready then return nil end
+  local ok, pct, _, check = pcall(S.ItemDelta, S, link)
+  if not ok then return nil end
+  if check then return "special effect: check yourself" end
+  if pct then return fmt("%+.1f%% damage (estimate)", pct), pct end
+end
+
 function GS:AddTierTasks(tasks)
   local T, st = D.tier, self:TierState()
   if not st then return end
@@ -220,7 +248,34 @@ function GS:AddTierTasks(tasks)
     for _, inv in ipairs(st.missing) do
       if (st.slotIlvl[inv] or 0) >= (cat.minIlvl or 279) then cand[#cand + 1] = inv end
     end
-    table.sort(cand, function(a, b) return (st.slotIlvl[a] or 0) > (st.slotIlvl[b] or 0) end)
+    -- Order: pieces Best gear keeps, then higher track, then item level, then slots whose
+    -- token boss you don't already kill this week (those may still come from a drop).
+    local TRACK_RANK = { Adventurer = 1, Veteran = 2, Champion = 3, Hero = 4, Myth = 5 }
+    local killed = self:KilledBossesThisWeek()
+    local info = {}
+    for _, inv in ipairs(cand) do
+      local track = self.ReadTrack and self:ReadTrack(inv)
+      local keeps = true
+      if ns.Sim and ns.Sim.Ready and ns.Sim:Ready() and ns.Sim.KeepsSlot then
+        local ok, k = pcall(ns.Sim.KeepsSlot, ns.Sim, inv)
+        if ok and k == false then keeps = false end
+      end
+      local tokenKilled = false
+      for _, boss in ipairs((T.bosses or {})[inv] or {}) do if killed[boss] then tokenKilled = true end end
+      info[inv] = { keeps = keeps, track = TRACK_RANK[track or ""] or 0, trackName = track, tokenKilled = tokenKilled }
+    end
+    table.sort(cand, function(a, b)
+      local x, y = info[a], info[b]
+      if x.keeps ~= y.keeps then return x.keeps end
+      if x.track ~= y.track then return x.track > y.track end
+      if (st.slotIlvl[a] or 0) ~= (st.slotIlvl[b] or 0) then return (st.slotIlvl[a] or 0) > (st.slotIlvl[b] or 0) end
+      if x.tokenKilled ~= y.tokenKilled then return not x.tokenKilled end
+      return a < b
+    end)
+    -- don't spend a charge on a piece Best gear would replace
+    local kept = {}
+    for _, inv in ipairs(cand) do if info[inv].keeps then kept[#kept + 1] = inv end end
+    cand = kept
     local k = min(need, charges, #cand)
     if k > 0 then
       local bonus = T.setBonusIlvlEquiv or { [2] = 4, [4] = 10 }
@@ -228,7 +283,8 @@ function GS:AddTierTasks(tasks)
       local steps = {}
       for i = 1, k do
         local inv = cand[i]
-        steps[#steps + 1] = fmt("%s (%d) -> tier", SN[inv] or inv, st.slotIlvl[inv])
+        local tn = info[inv] and info[inv].trackName
+        steps[#steps + 1] = fmt("%s (%s%d) -> tier", SN[inv] or inv, tn and (tn .. ", ") or "", st.slotIlvl[inv])
       end
       local leave = {}
       for i = k + 1, #cand do leave[#leave + 1] = fmt("%s (%d)", SN[cand[i]] or cand[i], st.slotIlvl[cand[i]]) end
@@ -238,7 +294,7 @@ function GS:AddTierTasks(tasks)
         id = "tier_catalyst", cat = "vault", solo = true, mins = 3, steps = steps,
         title = fmt("Catalyst: make %d tier piece%s (%d/4 -> %d/4)", k, k == 1 and "" or "s", st.have, min(after, 4)),
         value = At(after) - At(st.have),
-        detail = fmt("Uses %d of your %d charges at the Catalyst in Silvermoon. Converts your highest item-level pieces.",
+        detail = fmt("Uses %d of your %d charges at the Catalyst in Silvermoon. Converts the pieces you'll keep longest: highest track first, then item level.",
           k, charges),
         notes = { fmt("Set bonus counted as %d avg ilvl for 2-piece and %d for 4-piece (an estimate, no sim yet).",
           bonus[2] or 0, bonus[4] or 0) },

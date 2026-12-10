@@ -61,6 +61,8 @@ function UI:EnsureDefaults()
   if db.showHidden == nil then db.showHidden = false end
   if db.dungeonRole == nil then db.dungeonRole = "auto" end
   if not TAB_OK[db.uiTab or ""] then db.uiTab = "plan" end
+  if db.simProfile ~= "st" and db.simProfile ~= "aoe" then db.simProfile = "auto" end
+  if db.simIncludeCheck == nil then db.simIncludeCheck = false end
 end
 
 function UI:RoleOptions()
@@ -907,7 +909,204 @@ local GEAR_SECTIONS = {
   { title = "Great Vault rewards", test = function(id) return id == "vault_loot" end },
 }
 
+
+---------------------------------------------------------------------------
+-- Gear sim sections: "Best gear" (top of Gear & crests) and "Safe to vendor" (bottom)
+---------------------------------------------------------------------------
+local QUALITY_HEX = { [0] = "9d9d9d", [1] = "ffffff", [2] = "1eff00", [3] = "0070dd", [4] = "a335ee", [5] = "ff8000",
+  [6] = "e6cc80", [7] = "00ccff", [8] = "00ccff" }
+local PROFILE_CYCLE = { "auto", "st", "aoe" }
+local PROFILE_NAME = { auto = "Auto", st = "Single target", aoe = "Multi-target" }
+
+local function ItemText(name, quality, maxLen)
+  name = tostring(name or "?")
+  if #name > (maxLen or 24) then name = name:sub(1, (maxLen or 24) - 1) .. "." end
+  return "|cff" .. (QUALITY_HEX[quality or 1] or "ffffff") .. name .. "|r"
+end
+
+function UI:SimSpecID()
+  local Sim = ns.Sim
+  local cur = Sim and Sim.CurrentSpecID and Sim:CurrentSpecID()
+  local want = GS.db and GS.db.simSpec
+  if want and Sim then
+    for _, sp in ipairs(Sim:SpecList()) do
+      if sp.id == want then return want, cur end
+    end
+  end
+  return cur, cur
+end
+
+function UI:CycleSimSpec()
+  local Sim = ns.Sim
+  if not Sim or not GS.db then return end
+  local list = Sim:SpecList()
+  if #list == 0 then return end
+  local shown = self:SimSpecID()
+  local idx = 0
+  for i, sp in ipairs(list) do if sp.id == shown then idx = i end end
+  local nxt = list[(idx % #list) + 1]
+  GS.db.simSpec = (not nxt.current) and nxt.id or nil
+  self:Refresh()
+end
+
+function UI:CycleSimProfile()
+  if not GS.db then return end
+  local cur = 1
+  for i, p in ipairs(PROFILE_CYCLE) do if p == GS.db.simProfile then cur = i end end
+  GS.db.simProfile = PROFILE_CYCLE[(cur % #PROFILE_CYCLE) + 1]
+  if ns.Sim and ns.Sim.Invalidate then ns.Sim:Invalidate() end
+  self:Refresh()
+end
+
+function UI:CreateSimBox()
+  local b = CreateFrame("Frame", nil, self.child)
+  b:SetSize(CW, 72)
+  b.spec = S.Button(b, "", "ghost", function() UI:CycleSimSpec() end)
+  b.spec.autoPad = nil
+  b.spec:SetSize(254, 30)
+  b.spec:SetPoint("TOPLEFT", b, "TOPLEFT", 0, 0)
+  b.spec:HookScript("OnEnter", function(btn)
+    GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
+    GameTooltip:AddLine("Spec to compare gear for", 1, 1, 1)
+    GameTooltip:AddLine("Click to cycle through your class's specs. Other specs are a what-if using the gear you carry.", 0.8, 0.8, 0.8, true)
+    GameTooltip:Show()
+  end)
+  b.spec:HookScript("OnLeave", GameTooltip_Hide)
+  b.prof = S.Button(b, "", "ghost", function() UI:CycleSimProfile() end)
+  b.prof.autoPad = nil
+  b.prof:SetSize(260, 30)
+  b.prof:SetPoint("TOPLEFT", b, "TOPLEFT", 262, 0)
+  b.prof:HookScript("OnEnter", function(btn)
+    GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
+    GameTooltip:AddLine("Content type", 1, 1, 1)
+    GameTooltip:AddLine("Auto picks single target when today's plan is mostly raid bosses and Prey hunts, otherwise multi-target.", 0.8, 0.8, 0.8, true)
+    GameTooltip:Show()
+  end)
+  b.prof:HookScript("OnLeave", GameTooltip_Hide)
+  b.check = S.Checkbox(b, "Include special-effect items", function(c)
+    GS.db.simIncludeCheck = c:GetChecked() and true or false
+    UI:Refresh()
+  end, 250)
+  b.check:SetPoint("TOPLEFT", b, "TOPLEFT", 0, -40)
+  b.equip = S.Button(b, "Equip all", "primary", function() UI:EquipAllSim() end)
+  b.equip.autoPad = nil
+  b.equip:SetSize(130, 30)
+  b.equip:SetPoint("TOPRIGHT", b, "TOPRIGHT", 0, -36)
+  b.equip:HookScript("OnEnter", function(btn)
+    GameTooltip:SetOwner(btn, "ANCHOR_LEFT")
+    GameTooltip:AddLine("Equip all", 1, 1, 1)
+    GameTooltip:AddLine("Swaps in every item listed below, one every 0.3 seconds. Special-effect items are only equipped if the box is ticked.", 0.8, 0.8, 0.8, true)
+    if btn.whyDisabled then GameTooltip:AddLine(btn.whyDisabled, 1, 0.6, 0.3, true) end
+    GameTooltip:Show()
+  end)
+  b.equip:HookScript("OnLeave", GameTooltip_Hide)
+  b:Hide()
+  self.simBox = b
+end
+
+function UI:EquipAllSim()
+  local Sim = ns.Sim
+  if not Sim or not self.simResult then return end
+  Sim:EquipAll(self.simResult, { includeCheck = GS.db and GS.db.simIncludeCheck })
+  C_Timer.After(1.5, function() UI:Refresh() end)
+end
+
+function UI:LayoutBestGear()
+  local Sim = ns.Sim
+  if not Sim then
+    if self.simBox then self.simBox:Hide() end
+    return
+  end
+  if not self.simBox then self:CreateSimBox() end
+  local box = self.simBox
+  self:Heading("Best gear")
+  box:Show()
+  self:Place(box, 72, 6)
+
+  local specID, curID = self:SimSpecID()
+  local profile = Sim:Profile()
+  local db = GS.db or {}
+  local specName = Sim:SpecName(specID)
+  box.spec:SetText(fmt("Spec: %s%s", specName, specID == curID and " (current)" or ""))
+  local pname = PROFILE_NAME[db.simProfile or "auto"] or "Auto"
+  if (db.simProfile or "auto") == "auto" then pname = "Auto: " .. Sim:ProfileLabel(profile) end
+  box.prof:SetText("Content: " .. pname)
+  box.check:SetChecked(db.simIncludeCheck)
+
+  self.simResult = nil
+  if not Sim:Ready() then
+    box.equip:SetDisabledLook(true)
+    box.equip.whyDisabled = "The gear sim needs your spec to load first."
+    self:Note("The gear sim isn't ready yet. Try again in a moment.")
+    return
+  end
+  local ok, res = pcall(Sim.BestGear, Sim, specID, profile)
+  if not ok or type(res) ~= "table" then res = { swaps = {}, total = 0 } end
+  self.simResult = res
+
+  local actionable = 0
+  for _, sw in ipairs(res.swaps) do
+    if sw.to and not sw.removed and (not sw.check or db.simIncludeCheck) then actionable = actionable + 1 end
+  end
+  local why
+  if InCombatLockdown and InCombatLockdown() then why = "You can't change gear in combat."
+  elseif specID ~= curID then why = "Switch to " .. specName .. " first; this list is a what-if."
+  elseif actionable == 0 then why = "Nothing to equip." end
+  box.equip.whyDisabled = why
+  box.equip:SetDisabledLook(why ~= nil)
+
+  if #res.swaps == 0 then
+    self:Note("Nothing you carry beats what you wear for " .. specName .. " (" .. Sim:ProfileLabel(profile) .. ").")
+  else
+    for _, sw in ipairs(res.swaps) do
+      local line
+      if sw.removed then
+        line = fmt("%s: %s removed (two-hander)", sw.slotName or "?", tostring(sw.fromName or "item"))
+        self:Text(line, "r12", C.dim, 16, 2)
+      elseif sw.check then
+        line = fmt("%s: %s %s > %s %s   special effect, check yourself", sw.slotName or "?",
+          tostring(sw.fromName or "empty"):sub(1, 22), sw.fromIlvl and ("(" .. sw.fromIlvl .. ")") or "",
+          tostring(sw.name or "?"):sub(1, 22), "(" .. tostring(sw.toIlvl or "?") .. ")")
+        self:Text(line, "r12", C.dim, 16, 2)
+      elseif sw.withSlot then
+        line = fmt("%s: %s (%s)   with the main hand", sw.slotName or "?", ItemText(sw.name, sw.quality, 22), tostring(sw.toIlvl or "?"))
+        self:Text(line, "r12", C.sub, 16, 2)
+      else
+        local pct = sw.pct or 0
+        local col = pct > 0.05 and "|cff9fe39f" or "|cff8d8a82"
+        line = fmt("%s: %s (%s) > %s (%s)   %s%+.1f%%|r", sw.slotName or "?",
+          sw.from and ItemText(sw.fromName, 1, 20) or "empty", tostring(sw.fromIlvl or "-"),
+          ItemText(sw.name, sw.quality, 20), tostring(sw.toIlvl or "?"), col, pct)
+        self:Text(line, "r12", C.sub, 16, 2)
+      end
+    end
+  end
+  local tl = fmt("Total: %+.1f%% damage (estimate, %s)", res.total or 0, Sim:ProfileLabel(profile))
+  self:Text(tl, "s13", (res.total or 0) > 0.05 and C.green or C.muted, 18, 4)
+  self:Note("An estimate from stat weights, not a full sim. Items with Equip/Use effects can't be valued; check them yourself.")
+  self.y = self.y + 6
+end
+
+function UI:LayoutVendor()
+  local Sim = ns.Sim
+  if not Sim or not Sim.VendorList then return end
+  local ok, list = pcall(Sim.VendorList, Sim)
+  if not ok or type(list) ~= "table" then return end
+  self:Heading("Safe to vendor")
+  if #list == 0 then
+    self:Note("Nothing in your bags is clearly useless for your class.")
+    return
+  end
+  for _, v in ipairs(list) do
+    local tag = (v.action == "alt") and "|cff7fb4ffSell / send to alt|r" or "|cffffd76aVendor|r"
+    local line = fmt("%s (%s)  %s\n|cff8d8a82%s|r", ItemText(v.name, v.quality, 40), tostring(v.ilvl or "?"), tag, v.reason or "")
+    self:Text(line, "r12", C.sub, 32, 4, true)
+  end
+  self:Note("Double-check before selling: GearScout compares stat weights only.")
+end
+
 function UI:LayoutGear(d)
+  self:LayoutBestGear()
   local list = {}
   for _, t in ipairs(d.tasks) do
     if TabOf(t) == "gear" then list[#list + 1] = t end
@@ -917,6 +1116,7 @@ function UI:LayoutGear(d)
   if #list == 0 then
     self:Heading("Nothing to do for gear right now")
     self:Note("No crest upgrades, trades, tier pieces, world quest upgrades or vault rewards are worth doing at the moment.")
+    self:LayoutVendor()
     return
   end
   local used = {}
@@ -940,6 +1140,7 @@ function UI:LayoutGear(d)
   local rest = {}
   for _, t in ipairs(list) do if not used[t] then rest[#rest + 1] = t end end
   Section("More", rest)
+  self:LayoutVendor()
 end
 
 function UI:LayoutWeek(d)
@@ -1156,6 +1357,7 @@ function UI:Refresh()
   for _, p in pairs(self.pools) do p.n = 0 end
   self.now:Hide()
   self.emptyUndo:Hide()
+  if self.simBox then self.simBox:Hide() end
   self.y = 0
   if view == "plan" then self:LayoutPlan(d)
   elseif view == "all" then self:LayoutAll(d)
@@ -1198,6 +1400,10 @@ ev:RegisterEvent("WEEKLY_REWARDS_UPDATE")
 ev:RegisterEvent("CURRENCY_DISPLAY_UPDATE")
 ev:RegisterEvent("UPDATE_INSTANCE_INFO")
 ev:RegisterEvent("BAG_UPDATE_DELAYED")
+ev:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
+ev:RegisterEvent("ACTIVE_TALENT_GROUP_CHANGED")
+ev:RegisterEvent("PLAYER_REGEN_ENABLED")
+ev:RegisterEvent("PLAYER_REGEN_DISABLED")
 local pending
 ev:SetScript("OnEvent", function(_, event, arg1)
   if event == "ADDON_LOADED" then
@@ -1233,6 +1439,12 @@ SlashCmdList.GEARSCOUT = function(msg)
     db.minimap.hide = not db.minimap.hide
     if ns.Minimap and ns.Minimap.Update then ns.Minimap:Update() end
     print("|cffffd100GearScout:|r minimap button " .. (db.minimap.hide and "hidden" or "shown"))
+  elseif cmd == "sim" then
+    if ns.Sim then ns.Sim:PrintSim() else print("|cffffd100GearScout:|r the gear sim isn't loaded") end
+    return
+  elseif cmd == "weights" then
+    if ns.Sim then ns.Sim:PrintWeights() else print("|cffffd100GearScout:|r the gear sim isn't loaded") end
+    return
   elseif cmd == "slack" then
     db.ilvlSlack = tonumber(arg)
     print("|cffffd100GearScout:|r ilvl slack " .. (db.ilvlSlack or "default"))
@@ -1257,6 +1469,7 @@ SlashCmdList.GEARSCOUT = function(msg)
     print("  /gsc tracker — toggle the plan tracker   /gsc trackerreset — reset its scale and position")
     print("  /gsc minimap — toggle the minimap button")
     print("  /gsc solo — toggle solo-only   /gsc time <minutes> — today's budget")
+    print("  /gsc sim — best gear from your bags (stat estimate)   /gsc weights — stat weights for your spec")
     print("  /gsc slack <n> — suggest content n ilvls below its usual level   /gsc resetweek — clear progress/skips")
     print("  /gsc log — toggle discovery log   /gsc dumplog   /gsc weekly — this week's Prey/cache counts")
     return

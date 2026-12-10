@@ -29,6 +29,7 @@ local function ReadTrack(slot)
 end
 
 local function CrestData() return ns.Data.crests end
+GS.ReadTrack = function(_, slot) return ReadTrack(slot) end
 
 function GS:ScanCrests()
   local C = CrestData()
@@ -68,6 +69,15 @@ function GS:ScanCrests()
         local gain = (tdef.ilvls[r] or 0) - (tdef.ilvls[r - 1] or 0)
         if crest and st.needs[crest] and gain > 0 then
           local up = { slot = slot, rank = r, track = track, crest = crest, gain = gain * weight }
+          -- % damage from the sim when available (ranks upgrades by real value, not just ilvl)
+          local S = ns.Sim
+          if S and S.Ready and S.UpgradeDelta then
+            local okR, ready = pcall(S.Ready, S)
+            if okR and ready then
+              local ok, pct = pcall(S.UpgradeDelta, S, slot, tdef.ilvls[r - 1], tdef.ilvls[r])
+              if ok and type(pct) == "number" then up.pct = pct end
+            end
+          end
           st.upgrades[#st.upgrades + 1] = up
           table.insert(st.needs[crest], up)
         end
@@ -78,7 +88,10 @@ function GS:ScanCrests()
   -- order each crest's needs by best gain first; held crests fund the first ones
   local cost = C.costPerRank or 20
   for key, list in pairs(st.needs) do
-    table.sort(list, function(a, b) return a.gain > b.gain end)
+    table.sort(list, function(a, b)
+      if a.pct and b.pct and a.pct ~= b.pct then return a.pct > b.pct end
+      return a.gain > b.gain
+    end)
     local affordable = floor((st.held[key] or 0) / cost)
     local ready = { n = 0, gain = 0 }
     for i = 1, min(affordable, #list) do
@@ -161,15 +174,19 @@ function GS:AddSpendCrestTask(tasks)
         end
         g.lo, g.hi = min(g.lo, up.rank - 1), max(g.hi, up.rank)
         g.gain, g.crests = g.gain + up.gain, g.crests + cost
+        if up.pct then g.pct = (g.pct or 0) + up.pct end
       end
     end
   end
   if n == 0 then return end
-  table.sort(order, function(a, b) return a.gain > b.gain end)
+  table.sort(order, function(a, b)
+    if a.pct and b.pct then return a.pct / a.crests > b.pct / b.crests end
+    return a.gain > b.gain
+  end)
   local steps = {}
   for _, g in ipairs(order) do
-    steps[#steps + 1] = fmt("%s: %s %d/6 -> %d/6 (+%d ilvl, %d %s)", SLOT_NAME[g.slot] or ("slot " .. g.slot),
-      g.track, g.lo, g.hi, g.gain, g.crests, g.name)
+    steps[#steps + 1] = fmt("%s: %s %d/6 -> %d/6 (+%d ilvl%s, %d %s)", SLOT_NAME[g.slot] or ("slot " .. g.slot),
+      g.track, g.lo, g.hi, g.gain, g.pct and fmt(", %+.1f%% damage", g.pct) or "", g.crests, g.name)
   end
   local t = {
     id = "spend_crests", cat = "vault", title = fmt("Upgrade gear with crests: %d upgrades ready", n),

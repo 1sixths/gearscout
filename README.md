@@ -1,4 +1,4 @@
-# GearScout by Sixths (v0.5.1) — weekly ilvl planner for WoW Midnight
+# GearScout by Sixths (v0.6.0) — weekly ilvl planner for WoW Midnight
 
 Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Manual: copy the `GearScout` folder into `World of Warcraft/_retail_/Interface/AddOns/`, then type `/gsc`.
 
@@ -10,6 +10,16 @@ Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Ma
 - Sorts: Recommended (vault goals first, then best per hour), Time, Biggest upgrade, Upgrade/hour.
 - "Minutes I have today" + **Plan it** stars (★) the best set of tasks that fits your time.
 - Bountiful Delves fold in getting a Coffer Key first when you don't have one, using the fastest shard source.
+
+## New in v0.6 (gear sim)
+- Built-in stat estimate per spec (all 40, single-target and multi-target weights from Midnight Season 2 guides, with diminishing returns). Not SimC: an estimate.
+- Item tooltips show "+X% (single target) / +Y% (multi-target)"; world quest rewards and Great Vault choices show their % too.
+- Best gear (Gear & crests tab): checks equipped + bag gear, single and paired swaps, weapons as one unit, tier bonus kept in mind. Spec and profile (Auto / Single target / Multi-target) choices. Equip all (out of combat).
+- Catalyst picks the pieces you'll keep longest: kept by Best gear, then track, then item level, then slots whose token boss you don't already kill.
+- Crest upgrades ranked by % damage per crest.
+- Safe to vendor list with reasons ("Sell / send to alt" for warbound or BoE items).
+- Testing log now includes a playstyle probe (what Midnight lets addons read after a fight).
+- `/gsc sim`, `/gsc weights`.
 
 ## New in v0.5 (UI pass)
 - New look: Inter font (bundled, OFL license in Media/), flat dark panels with gold accents.
