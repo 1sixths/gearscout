@@ -180,8 +180,8 @@ local function PlayerRatings(primKey)
   local t = RPPTable()
   for _, s in ipairs(ST) do
     local cr = CRId(s, primKey)
-    local rating = tonumber(try(GetCombatRating, cr)) or 0
-    local bonus = tonumber(try(GetCombatRatingBonus, cr))
+    local rating = tonumber((try(GetCombatRating, cr))) or 0
+    local bonus = tonumber((try(GetCombatRatingBonus, cr)))
     r[s] = rating
     if rating > 0 and bonus and bonus > 0 then
       local raw = DRRaw(bonus) -- the game's % already includes diminishing returns
@@ -215,7 +215,7 @@ local function ClassSpecs()
   if cache.specs then return cache.specs end
   local list = {}
   local class = PlayerClass()
-  local n = tonumber(try(GetNumSpecializations)) or 0
+  local n = tonumber((try(GetNumSpecializations))) or 0
   for i = 1, n do
     local id, name, _, _, role, primStat = try(GetSpecializationInfo, i)
     if id then
@@ -442,7 +442,7 @@ local function ItemInfo(link, bag, bslot)
   info.minLevel = r[1] and r[6] or nil
   info.setID = r[1] and r[17] or nil
   if info.setID == 0 then info.setID = nil end
-  info.ilvl = tonumber(try(C_Item.GetDetailedItemLevelInfo, link)) or (r[1] and tonumber(r[5])) or nil
+  info.ilvl = tonumber((try(C_Item.GetDetailedItemLevelInfo, link))) or (r[1] and tonumber(r[5])) or nil
   local raw = try(C_Item.GetItemStats, link)
   info.stats = NormStats(raw)
   info.pending = not (r[1] and r[2] and info.ilvl and raw)
@@ -469,7 +469,7 @@ end
 -- Can this character wear the item at all (armor type, level, shields, weapon type)?
 local function Usable(info)
   if not info or not info.gear or info.pending then return false end
-  local lvl = tonumber(try(UnitLevel, "player")) or 90
+  local lvl = tonumber((try(UnitLevel, "player"))) or 90
   if info.minLevel and info.minLevel > lvl then return false end
   local class = PlayerClass()
   local loc = info.equipLoc
@@ -601,7 +601,7 @@ local function ScanBags()
   local nb = NUM_BAG_SLOTS or 4
   local CC = C_Container
   for bag = 0, CC and nb or -1 do
-    local n = tonumber(try(CC.GetContainerNumSlots, bag)) or 0
+    local n = tonumber((try(CC.GetContainerNumSlots, bag))) or 0
     for s = 1, n do
       local link = try(CC.GetContainerItemLink, bag, s)
       if link then out[#out + 1] = { bag = bag, slot = s, link = link } end
