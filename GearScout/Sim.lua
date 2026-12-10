@@ -348,6 +348,7 @@ local infoCache = {}
 local function ParseTip(info, data)
   info.check, info.alt, info.unique, info.uniqueMax, info.track, info.trackCur, info.trackTop =
     false, false, nil, 1, nil, nil, nil
+  info.fx = nil
   if not data or type(data.lines) ~= "table" then
     info.check = info.equipLoc == "INVTYPE_TRINKET"
     return
@@ -380,6 +381,14 @@ local function ParseTip(info, data)
       if tr and not info.track then
         info.track, info.trackCur, info.trackTop = tr, tonumber(cur), tonumber(top)
       end
+    end
+  end
+  -- special effects we can estimate stop being "check yourself"; anything unparseable keeps check = true
+  if info.check and ns.Effects and ns.Effects.Analyze then
+    local okA, an = pcall(ns.Effects.Analyze, ns.Effects, { data = data, itemID = info.itemID, name = info.name })
+    if okA and type(an) == "table" and an.ok then
+      info.fx = an
+      info.check = false
     end
   end
 end
@@ -534,6 +543,44 @@ local function Scaled(it, f)
   return c
 end
 
+-- Estimated special-effect value of an item for a context: { s = { prim, crit, haste, mastery, vers }, extra, reasons, conf }
+local function FxOf(it, ctx)
+  local an = it.info.fx
+  if not an then return nil end
+  local c = ctx.fx[it.info]
+  if c ~= nil then return c or nil end
+  local est
+  if ns.Effects and ns.Effects.Estimate then
+    local ok, r = pcall(ns.Effects.Estimate, ns.Effects, an, { primKey = ctx.primKey, role = ctx.role, avgIlvl = ctx.avgIlvl })
+    if ok then est = r end
+  end
+  local rec
+  if est then
+    local sa = est.statAvg or {}
+    rec = { s = { prim = sa[ctx.primKey] or 0, crit = sa.crit or 0, haste = sa.haste or 0, mastery = sa.mastery or 0,
+      vers = sa.vers or 0 }, extra = est.extraPct or 0, reasons = est.reasons or {}, conf = est.confidence }
+  else
+    rec = { s = { prim = 0, crit = 0, haste = 0, mastery = 0, vers = 0 }, extra = 0, reasons = { "effect not estimated" }, conf = "low" }
+  end
+  ctx.fx[it.info] = rec
+  return rec
+end
+
+-- reasons (deduplicated, in order) of every estimated item in `items`; second result = any estimated item at all
+local function FxReasons(ctx, items)
+  local reasons, seen, any = {}, {}, false
+  for _, it in ipairs(items) do
+    local fx = it and FxOf(it, ctx)
+    if fx then
+      any = true
+      for _, r in ipairs(fx.reasons) do
+        if not seen[r] then seen[r] = true; reasons[#reasons + 1] = r end
+      end
+    end
+  end
+  return reasons, any
+end
+
 local function Equipped()
   if cache.eq then return cache.eq end
   local eq = {}
@@ -624,6 +671,14 @@ local function BaseTotals(primKey)
   return base
 end
 
+local function AvgIlvl()
+  local ok, a, b = pcall(GetAverageItemLevel)
+  local v = ok and tonumber(b) or nil
+  if not v or v <= 0 then v = ok and tonumber(a) or nil end
+  if not v or v <= 0 then v = tonumber(ns.GS and ns.GS.avg) or 280 end
+  return v
+end
+
 local function GetCtx(specID, profile)
   profile = Profile2(profile)
   local key = tostring(specID) .. ":" .. profile
@@ -644,6 +699,9 @@ local function GetCtx(specID, profile)
       mastery = base.mastery - eqSum.mastery, vers = base.vers - eqSum.vers },
     dual = DualWield(specID),
     tg = TITANS_GRIP[specID] and true or false,
+    role = sp.role or (data and data.role) or "DAMAGER",
+    avgIlvl = AvgIlvl(),
+    fx = {},
   }
   cache.ctx[key] = ctx
   return ctx
@@ -694,7 +752,7 @@ end
 -- Totals + tier-piece count of a loadout (pos -> item).
 local function Eval(ctx, L)
   local n = ctx.naked
-  local t = { prim = n.prim, crit = n.crit, haste = n.haste, mastery = n.mastery, vers = n.vers }
+  local t = { prim = n.prim, crit = n.crit, haste = n.haste, mastery = n.mastery, vers = n.vers, extra = 0 }
   local pk = ctx.primKey
   for _, it in pairs(L) do
     local s = StOf(it, pk)
@@ -703,6 +761,18 @@ local function Eval(ctx, L)
     t.haste = t.haste + s.haste
     t.mastery = t.mastery + s.mastery
     t.vers = t.vers + s.vers
+    if it.info.fx then
+      local fx = FxOf(it, ctx)
+      if fx then
+        local f = it.scale or 1
+        t.prim = t.prim + fx.s.prim * f
+        t.crit = t.crit + fx.s.crit * f
+        t.haste = t.haste + fx.s.haste * f
+        t.mastery = t.mastery + fx.s.mastery * f
+        t.vers = t.vers + fx.s.vers * f
+        t.extra = t.extra + fx.extra * f
+      end
+    end
   end
   local tier = 0
   if ctx.setID then
@@ -719,6 +789,7 @@ local function Pct(ctx, totNew, tierNew, totOld, tierOld)
   if vo <= 0 then return 0 end
   local vn = Value(ctx, totNew)
   return (vn - vo) / vo * 100 * DAMP + (SetBonus(ctx, tierNew) - SetBonus(ctx, tierOld))
+    + ((totNew.extra or 0) - (totOld.extra or 0))
 end
 
 local function Positions(it, ctx)
@@ -850,7 +921,14 @@ function Sim:ItemDelta(link, profile)
     end
     return nil
   end
-  return pct, SLOT_NAME[pos], false
+  -- items involved in the comparison: the new one and whatever it displaces
+  local involved = { it }
+  local L2 = Apply(eq, it, pos, ctx)
+  for _, x in pairs(eq) do
+    if not L2 or L2[x.pos0] ~= x then involved[#involved + 1] = x end
+  end
+  local reasons, any = FxReasons(ctx, involved)
+  return pct, SLOT_NAME[pos], false, any and { reasons = reasons } or nil
 end
 
 function Sim:UpgradeDelta(invSlot, fromIlvl, toIlvl, profile)
@@ -1000,6 +1078,16 @@ function Sim:BestGear(specID, profile, opts)
     end
   end
 
+  -- estimate flags: a swap is an estimate when the new or the replaced item has an estimated special effect
+  for _, e in ipairs(swaps) do
+    local items = { L[e.slot], eq[e.slot] }
+    if (e.slot == 16 or e.slot == 17) and weaponChanged then
+      items[#items + 1] = L[16]; items[#items + 1] = L[17]; items[#items + 1] = eq[16]; items[#items + 1] = eq[17]
+    end
+    local reasons, any = FxReasons(ctx, items)
+    if any then e.estimate, e.estimateReasons = true, reasons end
+  end
+
   -- special-effect items: listed, never counted
   for _, it in ipairs(bags.checks) do
     local pos, low
@@ -1136,7 +1224,22 @@ end
 local function Lin(ctx, it)
   local s = StOf(it, ctx.primKey)
   local w = ctx.w
-  return w.primary * s.prim + w.crit * s.crit + w.haste * s.haste + w.mastery * s.mastery + w.vers * s.vers
+  local v = w.primary * s.prim + w.crit * s.crit + w.haste * s.haste + w.mastery * s.mastery + w.vers * s.vers
+  local fx = it.info.fx and FxOf(it, ctx)
+  if fx then
+    local f = it.scale or 1
+    v = v + f * (w.primary * fx.s.prim + w.crit * fx.s.crit + w.haste * fx.s.haste + w.mastery * fx.s.mastery
+      + w.vers * fx.s.vers)
+    if fx.extra ~= 0 then
+      -- a % of output expressed in the same weighted-rating units as the rest
+      if not ctx.v0 then
+        local t = Eval(ctx, Equipped())
+        ctx.v0 = Value(ctx, t)
+      end
+      v = v + f * fx.extra / (100 * DAMP) * ctx.v0
+    end
+  end
+  return v
 end
 
 function Sim:VendorList()
@@ -1166,7 +1269,9 @@ function Sim:VendorList()
 
   for _, it in ipairs(bags.all) do
     local info = it.info
-    local skip = info.check or info.setID or not info.gear
+    -- Items whose value rests on a special-effect estimate are never called safe to vendor
+    -- (an assumed proc rate could undervalue them); they stay "check yourself" here.
+    local skip = info.check or info.setID or not info.gear or info.fx
     if not skip then
       local group = GroupKey(info)
       local maxIl = MaxIlvl(info)
@@ -1247,9 +1352,10 @@ local function TipFor(link)
   local key = link
   local c = cache.tip[key]
   if c ~= nil then return c or nil end
-  local st, slotName, check = Sim:ItemDelta(link, "st")
-  local aoe, slot2, check2 = Sim:ItemDelta(link, "aoe")
+  local st, slotName, check, est1 = Sim:ItemDelta(link, "st")
+  local aoe, slot2, check2, est2 = Sim:ItemDelta(link, "aoe")
   local line
+  local est = est1 or est2
   if check or check2 then
     line = { "GearScout: special effect, check yourself", 1, 0.82, 0.3 }
   elseif st or aoe then
@@ -1258,6 +1364,17 @@ local function TipFor(link)
       line = { "GearScout: worse", 0.55, 0.55, 0.55 }
     else
       line = { fmt("GearScout: %+.1f%% (single target) / %+.1f%% (multi-target)", a, b), 0.45, 0.9, 0.45 }
+    end
+    if line and est then
+      local reasons, seen = {}, {}
+      for _, e in ipairs({ est1 or false, est2 or false }) do
+        for _, r in ipairs(e and e.reasons or {}) do
+          if not seen[r] then seen[r] = true; reasons[#reasons + 1] = r end
+        end
+      end
+      local txt = "Estimate: includes special effects"
+      if #reasons > 0 then txt = txt .. " (" .. table.concat(reasons, ", ") .. ")" end
+      line.note = { txt, 0.6, 0.6, 0.6 }
     end
   end
   cache.tip[key] = line or false
@@ -1274,7 +1391,10 @@ local function OnTooltip(tooltip, data)
   link = link or (data and data.hyperlink)
   if type(link) ~= "string" then return end
   local line = TipFor(link)
-  if line then tooltip:AddLine(line[1], line[2], line[3], line[4]) end
+  if line then
+    tooltip:AddLine(line[1], line[2], line[3], line[4])
+    if line.note then tooltip:AddLine(line.note[1], line.note[2], line.note[3], line.note[4]) end
+  end
 end
 
 local function HookTooltips()
@@ -1313,9 +1433,47 @@ function Sim:PrintSim()
     local detail
     if s.removed then detail = "removed (two-hander)"
     elseif s.check then detail = "special effect, check yourself"
-    else detail = fmt("%+.1f%%", s.pct or 0) end
+    else
+      detail = fmt("%s%+.1f%%", s.estimate and "~" or "", s.pct or 0)
+      if s.estimate and #(s.estimateReasons or {}) > 0 then detail = detail .. " (" .. table.concat(s.estimateReasons, ", ") .. ")" end
+    end
     Say(fmt("  %s: %s (%s) -> %s (%s)  %s", s.slotName, s.fromName or "empty", s.fromIlvl or "-",
       s.name or "?", s.toIlvl or "-", detail))
+  end
+end
+
+-- Hook for a later build: your own measured damage (or healing) per second for a role, learned from the probe.
+-- nil means "unknown": Effects then falls back to the rough EffectData.dpsBaseline table.
+function Sim:OwnDPS(role)
+  return nil
+end
+
+-- /gsc effects [itemlink]: what the estimator reads from your trinkets, weapons and the given item.
+function Sim:PrintEffects(arg)
+  if not (ns.Effects and ns.Effects.AnalyzeLink) then Say("the effect estimator isn't loaded") return end
+  local links = {}
+  for _, pos in ipairs({ 13, 14, 16, 17 }) do
+    local l = try(GetInventoryItemLink, "player", pos)
+    if l then links[#links + 1] = { l, SLOT_NAME[pos] } end
+  end
+  local given = type(arg) == "string" and (arg:match("|H(item:[^|]+)|h") and arg:match("(|c.-|h.-|h|r)") or arg:match("(item:%d[%d:]*)"))
+  if given then links[#links + 1] = { given, "given" } end
+  if #links == 0 then Say("no trinkets or weapons equipped.") return end
+  local sid = CurrentSpecID()
+  local ctx = sid and GetCtx(sid, self:Profile())
+  for _, e in ipairs(links) do
+    local okA, an = pcall(ns.Effects.AnalyzeLink, ns.Effects, e[1])
+    local nm = tostring((e[1]:match("%[(.-)%]")) or e[1])
+    Say(fmt("%s: %s", e[2], nm))
+    if not okA or not an then
+      Say("  could not read this item")
+    else
+      for _, line in ipairs(ns.Effects:Describe(an)) do Say("  " .. line) end
+      if an.ok and ctx then
+        local okE, est = pcall(ns.Effects.Estimate, ns.Effects, an, { primKey = ctx.primKey, role = ctx.role, avgIlvl = ctx.avgIlvl })
+        Say("  estimate: " .. ((okE and ns.Effects:DescribeEstimate(est)) or "none"))
+      end
+    end
   end
 end
 

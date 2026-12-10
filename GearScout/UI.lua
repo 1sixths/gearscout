@@ -560,6 +560,19 @@ function UI:Create()
     row = NewPool(CreateRow),
     group = NewPool(CreateGroup),
     text = NewPool(function(parent) return parent:CreateFontString(nil, "OVERLAY") end),
+    tip = NewPool(function(parent)
+      local b = CreateFrame("Button", nil, parent)
+      b:SetScript("OnEnter", function(btn)
+        if not btn.tipLines then return end
+        GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
+        for i, l in ipairs(btn.tipLines) do
+          if i == 1 then GameTooltip:AddLine(l, 1, 1, 1) else GameTooltip:AddLine(l, 0.8, 0.8, 0.8, true) end
+        end
+        GameTooltip:Show()
+      end)
+      b:SetScript("OnLeave", function() GameTooltip_Hide() end)
+      return b
+    end),
   }
 
   self:CreateNowCard()
@@ -1074,16 +1087,25 @@ function UI:LayoutBestGear()
       else
         local pct = sw.pct or 0
         local col = pct > 0.05 and "|cff9fe39f" or "|cff8d8a82"
-        line = fmt("%s: %s (%s) > %s (%s)   %s%+.1f%%|r", sw.slotName or "?",
+        line = fmt("%s: %s (%s) > %s (%s)   %s%s%+.1f%%|r", sw.slotName or "?",
           sw.from and ItemText(sw.fromName, 1, 20) or "empty", tostring(sw.fromIlvl or "-"),
-          ItemText(sw.name, sw.quality, 20), tostring(sw.toIlvl or "?"), col, pct)
-        self:Text(line, "r12", C.sub, 16, 2)
+          ItemText(sw.name, sw.quality, 20), tostring(sw.toIlvl or "?"), col, sw.estimate and "~" or "", pct)
+        local fs = self:Text(line, "r12", C.sub, 16, 2)
+        if sw.estimate then
+          local tip = Take(self.pools.tip, self.child)
+          tip:ClearAllPoints()
+          tip:SetPoint("TOPLEFT", fs, "TOPLEFT", 0, 0)
+          tip:SetSize(CW, 16)
+          local rs = sw.estimateReasons or {}
+          tip.tipLines = { "Estimate: includes special effects",
+            #rs > 0 and table.concat(rs, ", ") or "Effect values are averaged from the item text." }
+        end
       end
     end
   end
   local tl = fmt("Total: %+.1f%% damage (estimate, %s)", res.total or 0, Sim:ProfileLabel(profile))
   self:Text(tl, "s13", (res.total or 0) > 0.05 and C.green or C.muted, 18, 4)
-  self:Note("An estimate from stat weights, not a full sim. Items with Equip/Use effects can't be valued; check them yourself.")
+  self:Note("An estimate from stat weights, not a full sim. ~ marks values that include estimated special effects (hover for assumptions); effects that can't be read are marked check yourself.")
   self.y = self.y + 6
 end
 
@@ -1442,6 +1464,10 @@ SlashCmdList.GEARSCOUT = function(msg)
   elseif cmd == "sim" then
     if ns.Sim then ns.Sim:PrintSim() else print("|cffffd100GearScout:|r the gear sim isn't loaded") end
     return
+  elseif cmd == "effects" then
+    if ns.Sim and ns.Sim.PrintEffects then ns.Sim:PrintEffects((msg or ""):match("^%S+%s*(.-)$"))
+    else print("|cffffd100GearScout:|r the gear sim isn't loaded") end
+    return
   elseif cmd == "weights" then
     if ns.Sim then ns.Sim:PrintWeights() else print("|cffffd100GearScout:|r the gear sim isn't loaded") end
     return
@@ -1470,6 +1496,7 @@ SlashCmdList.GEARSCOUT = function(msg)
     print("  /gsc minimap — toggle the minimap button")
     print("  /gsc solo — toggle solo-only   /gsc time <minutes> — today's budget")
     print("  /gsc sim — best gear from your bags (stat estimate)   /gsc weights — stat weights for your spec")
+    print("  /gsc effects [item link] — what the estimator reads from your trinkets and weapons")
     print("  /gsc slack <n> — suggest content n ilvls below its usual level   /gsc resetweek — clear progress/skips")
     print("  /gsc log — toggle discovery log   /gsc dumplog   /gsc weekly — this week's Prey/cache counts")
     return

@@ -1,4 +1,4 @@
-# GearScout by Sixths (v0.6.0) — weekly ilvl planner for WoW Midnight
+# GearScout by Sixths (v0.6.1) — weekly ilvl planner for WoW Midnight
 
 Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Manual: copy the `GearScout` folder into `World of Warcraft/_retail_/Interface/AddOns/`, then type `/gsc`.
 
@@ -20,6 +20,7 @@ Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Ma
 - Safe to vendor list with reasons ("Sell / send to alt" for warbound or BoE items).
 - Testing log now includes a playstyle probe (what Midnight lets addons read after a fight).
 - `/gsc sim`, `/gsc weights`.
+- v0.6.1: trinket and weapon special effects are estimated (on-use uptime from cooldowns, procs from a researched list of 55 Season 2 items or an assumed rate, damage procs against a rough damage baseline). Tooltips say "Estimate: includes special effects (reasons)". Estimated items are never listed as safe to vendor. `/gsc effects` shows what was read.
 
 ## New in v0.5 (UI pass)
 - New look: Inter font (bundled, OFL license in Media/), flat dark panels with gold accents.
