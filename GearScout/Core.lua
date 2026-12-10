@@ -763,6 +763,18 @@ function GS:Plan(tasks, budget)
   local order = {}
   for i, t in ipairs(tasks) do order[i] = t; t.planned = nil end
   table.sort(order, self.SORTS.efficiency)
+  -- A task pinned from the Great Vault tab goes first.
+  local pin = self.db.pinned
+  if pin then
+    for i, t in ipairs(order) do
+      if t.id == pin and not t.hidden and not t.skipped then
+        table.remove(order, i); table.insert(order, 1, t); t.pinned = true
+        pin = nil
+        break
+      end
+    end
+    if pin then self.db.pinned = nil end -- done, skipped or no longer offered
+  end
   local left, usedGroup, total, gain = budget, {}, 0, 0
   local prog = self:Progress()
   self.planOrder = {}
@@ -799,4 +811,55 @@ function GS:Plan(tasks, budget)
   end)
   for i = 1, math.min(2, #filler) do filler[i].filler = true end
   return total, gain, budget - total
+end
+
+---------------------------------------------------------------------------
+-- Data for the v0.5 UI (tabs, vault grid, "why this")
+---------------------------------------------------------------------------
+-- Which tab a task belongs on besides Plan: "vault" | "gear" | "week".
+function GS:TaskTab(t)
+  local id = t.id or ""
+  if t.cat == "vault" and id:match("^vault_") then return "vault" end
+  if id == "spend_crests" or id:match("^trade_") or id:match("^tier_") or id:match("^wq_")
+    or id == "vault_loot" then return "gear" end
+  return "week"
+end
+
+-- rows = { { key, name, progress, max, slots = { { unlocked, ilvl, need } x3 }, tip = task|nil } }
+function GS:VaultGrid(tasks)
+  local names = { raid = "Raid", dungeon = "Dungeons", world = "World" }
+  local units = { raid = "bosses", dungeon = "runs", world = "activities" }
+  local out = {}
+  for _, key in ipairs({ "raid", "dungeon", "world" }) do
+    local row = self.vault and self.vault[key]
+    if row then
+      local r = { key = key, name = names[key], progress = row.progress, unit = units[key], slots = {} }
+      r.max = row.slots[#row.slots] and row.slots[#row.slots].threshold or 0
+      for i, s in ipairs(row.slots) do
+        r.slots[i] = { unlocked = s.unlocked, ilvl = s.ilvl, threshold = s.threshold,
+          need = math.max(0, (s.threshold or 0) - row.progress) }
+      end
+      local best
+      for _, t in ipairs(tasks or {}) do
+        if t.group == "vault_" .. key and not t.hidden and not t.skipped and (not best or t.eff > best.eff) then best = t end
+      end
+      r.tip = best
+      out[#out + 1] = r
+    end
+  end
+  return out
+end
+
+-- Short reasoning for the "Why this?" button.
+function GS:WhyText(t)
+  local lines = {}
+  lines[#lines + 1] = fmt("+%.2f avg ilvl in %d min (%.2f per hour).", t.value or 0, floor((t.mins or 0) + 0.5), t.eff or 0)
+  if t.vaultPart and t.vaultPart > 0 then lines[#lines + 1] = fmt("%.2f of that is Great Vault value (arrives next reset).", t.vaultPart) end
+  if t.crestPart and t.crestPart > 0 then lines[#lines + 1] = fmt("%.2f of that is crests you can spend on your gear.", t.crestPart) end
+  if t.detail then lines[#lines + 1] = t.detail end
+  for _, n in ipairs(t.notes or {}) do lines[#lines + 1] = n end
+  if t.timingNote then lines[#lines + 1] = "Time is from your own recent runs." end
+  if t.learned then lines[#lines + 1] = "Item level is learned from your loot." end
+  if t.approx then lines[#lines + 1] = "Some numbers are estimates." end
+  return lines
 end

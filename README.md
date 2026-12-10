@@ -1,4 +1,4 @@
-# GearScout by Sixths (v0.4.1) — weekly ilvl planner for WoW Midnight
+# GearScout by Sixths (v0.5.0) — weekly ilvl planner for WoW Midnight
 
 Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Manual: copy the `GearScout` folder into `World of Warcraft/_retail_/Interface/AddOns/`, then type `/gsc`.
 
@@ -10,6 +10,11 @@ Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Ma
 - Sorts: Recommended (vault goals first, then best per hour), Time, Biggest upgrade, Upgrade/hour.
 - "Minutes I have today" + **Plan it** stars (★) the best set of tasks that fits your time.
 - Bountiful Delves fold in getting a Coffer Key first when you don't have one, using the fastest shard source.
+
+## New in v0.5 (UI pass)
+- New look: Inter font (bundled, OFL license in Media/), flat dark panels with gold accents.
+- Tabs: Plan ("Do this now" card, time chips, Then list, See everything), Great Vault (3×3 grid with what unlocks each slot; click a tip to put it first in today's plan), Gear & crests, This week. Settings behind the gear icon.
+- The tracker is now objective-style text on screen: current task with steps, next tasks, vault bars. Click opens the planner, right-click skips; right-click the header to lock, Ctrl + wheel to scale.
 
 ## New in v0.4
 - Completion is detected automatically (Prey by quest name, reward chests/caches when opened, delves, dungeons, M+, raid bosses). No Done button; Skip has Undo, right-click restores.

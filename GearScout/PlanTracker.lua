@@ -1,15 +1,27 @@
--- GearScout plan tracker: small movable/scalable frame showing today's plan (current + next tasks).
+-- GearScout objective tracker: quest-tracker style text (no window) showing the plan, current task first.
 local ADDON, ns = ...
-local GS = ns.GS
-local fmt = string.format
+local GS, S = ns.GS, ns.Style
+local C = S.C
+local fmt, floor, max, min = string.format, math.floor, math.max, math.min
 
 local PT = {}
 ns.PlanTracker = PT
 
-local WIDTH, DEFAULT_H, PAD, STEPS_MAX = 260, 190, 8, 3
-local MIN_W, MIN_H, MAX_W, MAX_H = 220, 120, 600, 800
+local WIDTH, DEFAULT_H, PAD = 270, 340, 10
+local MIN_W, MIN_H, MAX_W, MAX_H = 220, 120, 500, 900
 local UNDO_SECS = 60
 local THROTTLE = 0.5
+local NEXT_MAX = 4
+local VAULT_H = 74
+
+-- text sits on the game world, so every font here carries a shadow
+local FT = {
+  hdr   = S:Font(14, "bold", true),
+  cur   = S:Font(13, "bold", true),
+  task  = S:Font(13, "semi", true),
+  line  = S:Font(12, "regular", true),
+  small = S:Font(11, "regular", true),
+}
 
 local function DB()
   local db = GS and GS.db
@@ -23,22 +35,30 @@ local function DB()
 end
 
 local function MinsText(m)
-  m = math.floor((m or 0) + 0.5)
-  if m >= 60 then return fmt("%dh %02dm", math.floor(m / 60), m % 60) end
-  return m .. "m"
+  m = floor((m or 0) + 0.5)
+  if m >= 60 then
+    local h, mm = floor(m / 60), m % 60
+    return mm == 0 and (h .. "h") or fmt("%dh %02dm", h, mm)
+  end
+  return m .. " min"
 end
 
-local function TimesText(n)
-  return (n and n > 1) and fmt(" ×%d", n) or ""
+local function Height(fs)
+  local h = fs:GetStringHeight()
+  return (type(h) == "number" and h > 0) and h or 14
+end
+
+local function MaxLines(fs, n)
+  if fs.SetMaxLines then pcall(fs.SetMaxLines, fs, n) end
 end
 
 ---------------------------------------------------------------------------
--- Frame
+-- Position / scale / lock
 ---------------------------------------------------------------------------
 function PT:SavePoint()
   local cfg, f = DB(), self.frame
   if not cfg or not f then return end
-  local ok, p, rel, rp, x, y = pcall(f.GetPoint, f)
+  local ok, p, _, rp, x, y = pcall(f.GetPoint, f)
   if ok and p then cfg.point = { p, "UIParent", rp or p, x or 0, y or 0 } end
 end
 
@@ -50,22 +70,27 @@ function PT:ApplyPoint()
   if type(p) == "table" and p[1] then
     f:SetPoint(p[1], UIParent, p[3] or p[1], p[4] or 0, p[5] or 0)
   else
-    f:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+    f:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -16, -220)
   end
 end
 
 function PT:UpdateLock()
   local cfg, f = DB(), self.frame
   if not f or not cfg then return end
-  local lk = f.lockBtn
-  if lk.tex.SetDesaturated then lk.tex:SetDesaturated(not cfg.locked) end
-  lk.tex:SetAlpha(cfg.locked and 1 or 0.5)
-  if f.grip then f.grip:SetShown(not cfg.locked) end
+  f.grip:SetShown(not cfg.locked)
+end
+
+function PT:ToggleLock()
+  local cfg = DB()
+  if not cfg then return end
+  cfg.locked = not cfg.locked
+  self:UpdateLock()
+  print("|cffffd100GearScout:|r tracker " .. (cfg.locked and "locked" or "unlocked (drag the header to move it)"))
 end
 
 function PT:SetScaleKeepPos(new)
   local cfg, f = DB(), self.frame
-  new = math.max(0.6, math.min(2.0, math.floor(new * 10 + 0.5) / 10))
+  new = max(0.6, min(2.0, floor(new * 10 + 0.5) / 10))
   if cfg then cfg.scale = new end
   if not f then return end
   local old = f:GetScale() or 1
@@ -78,142 +103,171 @@ function PT:SetScaleKeepPos(new)
   end
 end
 
+function PT:SaveSize()
+  local cfg, f = DB(), self.frame
+  if not cfg or not f then return end
+  local w, h = f:GetWidth(), f:GetHeight()
+  if type(w) == "number" and w > 0 then cfg.w = max(MIN_W, min(MAX_W, floor(w + 0.5))) end
+  if type(h) == "number" and h > 0 then cfg.h = max(MIN_H, min(MAX_H, floor(h + 0.5))) end
+end
+
+---------------------------------------------------------------------------
+-- Frame
+---------------------------------------------------------------------------
+local function Wheel(fr, delta)
+  if not IsControlKeyDown() then return end
+  local c = DB()
+  PT:SetScaleKeepPos(((c and c.scale) or 1) + (delta > 0 and 0.1 or -0.1))
+end
+
+function PT:ApplyHover()
+  local f = self.frame
+  if not f then return end
+  local over = f.hover
+  f:SetFill(C.bg, over and 0.55 or 0)
+  f:SetBorder(C.border, over and 0.9 or 0)
+  f.grip:SetAlpha(over and 1 or 0.25)
+end
+
 function PT:Create()
   if self.frame then return end
   local cfg = DB()
-  local f = CreateFrame("Frame", "GearScoutTrackerFrame", UIParent, "BackdropTemplate")
+  local f = CreateFrame("Frame", "GearScoutTrackerFrame", UIParent)
   f:SetSize((cfg and cfg.w) or WIDTH, (cfg and cfg.h) or DEFAULT_H)
   f:SetFrameStrata("MEDIUM")
   f:SetClampedToScreen(true)
   f:SetMovable(true)
   f:EnableMouse(true)
   f:EnableMouseWheel(true)
-  f:RegisterForDrag("LeftButton")
-  if f.SetBackdrop then
-    f:SetBackdrop({
-      bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
-      edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-      edgeSize = 12, insets = { left = 3, right = 3, top = 3, bottom = 3 },
-    })
-    f:SetBackdropColor(0, 0, 0, 0.75)
-    f:SetBackdropBorderColor(0.6, 0.6, 0.6, 0.9)
-  end
+  S.Skin(f, C.bg, 8, C.border)
+  f:SetFill(C.bg, 0)
+  f:SetBorder(C.border, 0)
   f:SetScale((cfg and cfg.scale) or 1)
   self.frame = f
   self:ApplyPoint()
 
-  f:SetScript("OnDragStart", function(fr)
+  f:SetScript("OnMouseWheel", Wheel)
+  f:SetScript("OnShow", function() PT:Refresh(true) end)
+  f:SetScript("OnUpdate", function(fr, elapsed)
+    fr.acc = (fr.acc or 0) + (elapsed or 0)
+    if fr.acc < 0.1 then return end
+    fr.acc = 0
+    local over = fr:IsMouseOver() and true or false
+    if over ~= fr.hover then fr.hover = over; PT:ApplyHover() end
+  end)
+
+  -- header: drag to move (unlocked), right-click to lock, shift+right-click to hide
+  local hdr = CreateFrame("Button", nil, f)
+  hdr:SetHeight(20)
+  hdr:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, -PAD)
+  hdr:SetPoint("TOPRIGHT", f, "TOPRIGHT", -PAD, -PAD)
+  hdr:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  hdr:RegisterForDrag("LeftButton")
+  hdr:EnableMouseWheel(true)
+  hdr:SetScript("OnMouseWheel", Wheel)
+  hdr:SetScript("OnDragStart", function()
     local c = DB()
     if c and c.locked then return end
-    fr:StartMoving()
+    f:StartMoving()
   end)
-  f:SetScript("OnDragStop", function(fr)
-    fr:StopMovingOrSizing()
+  hdr:SetScript("OnDragStop", function()
+    f:StopMovingOrSizing()
     PT:SavePoint()
   end)
-  f:SetScript("OnMouseWheel", function(fr, delta)
-    if not IsControlKeyDown() then return end
-    local c = DB()
-    PT:SetScaleKeepPos(((c and c.scale) or 1) + (delta > 0 and 0.1 or -0.1))
+  hdr:SetScript("OnClick", function(_, button)
+    if button == "RightButton" then
+      if IsShiftKeyDown() then PT:Hide() else PT:ToggleLock() end
+    elseif ns.UI and ns.UI.Open then
+      ns.UI:Open("plan")
+    end
   end)
-  f:SetScript("OnShow", function() PT:Refresh(true) end)
-
-  -- header
-  f.header = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  f.header:SetPoint("TOPLEFT", PAD, -PAD)
-  f.header:SetText("GearScout plan")
-
-  local close = CreateFrame("Button", nil, f)
-  close:SetSize(16, 16)
-  close:SetPoint("TOPRIGHT", -4, -4)
-  close.text = close:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  close.text:SetPoint("CENTER", 0, 1)
-  close.text:SetText("x")
-  close:SetScript("OnEnter", function(b) b.text:SetTextColor(1, 1, 1) end)
-  close:SetScript("OnLeave", function(b) b.text:SetTextColor(1, 0.82, 0) end)
-  close:SetScript("OnClick", function() PT:Hide() end)
-
-  local lock = CreateFrame("Button", nil, f)
-  lock:SetSize(14, 14)
-  lock:SetPoint("RIGHT", close, "LEFT", -2, 0)
-  lock.tex = lock:CreateTexture(nil, "ARTWORK")
-  lock.tex:SetAllPoints()
-  lock.tex:SetTexture("Interface\\PetBattles\\PetBattle-LockIcon")
-  lock:SetScript("OnClick", function()
+  hdr:SetScript("OnEnter", function(b)
     local c = DB()
-    if c then c.locked = not c.locked end
-    PT:UpdateLock()
-  end)
-  lock:SetScript("OnEnter", function(b)
-    local c = DB()
-    GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
-    GameTooltip:AddLine(c and c.locked and "Locked (click to unlock)" or "Unlocked (click to lock)", 1, 1, 1)
-    GameTooltip:AddLine("Ctrl+mouse wheel: scale; drag the corner to resize", 0.8, 0.8, 0.8)
+    GameTooltip:SetOwner(b, "ANCHOR_LEFT")
+    GameTooltip:AddLine("GearScout", 1, 0.84, 0.42)
+    GameTooltip:AddLine(c and c.locked and "Locked" or "Unlocked: drag to move", 0.8, 0.8, 0.8)
+    GameTooltip:AddLine("Right-click: lock / unlock", 0.8, 0.8, 0.8)
+    GameTooltip:AddLine("Shift+right-click: hide", 0.8, 0.8, 0.8)
+    GameTooltip:AddLine("Ctrl+mouse wheel: scale", 0.8, 0.8, 0.8)
     GameTooltip:Show()
   end)
-  lock:SetScript("OnLeave", GameTooltip_Hide)
-  f.lockBtn = lock
+  hdr:SetScript("OnLeave", GameTooltip_Hide)
+  f.hdr = hdr
+  f.title = hdr:CreateFontString(nil, "OVERLAY")
+  f.title:SetFontObject(FT.hdr)
+  S.Color(f.title, C.gold)
+  f.title:SetPoint("LEFT", hdr, "LEFT", 0, 0)
+  f.title:SetText("GearScout")
+  f.meta = hdr:CreateFontString(nil, "OVERLAY")
+  f.meta:SetFontObject(FT.line)
+  S.Color(f.meta, C.objSub)
+  f.meta:SetJustifyH("RIGHT")
+  f.meta:SetPoint("RIGHT", hdr, "RIGHT", 0, 0)
+  f.rule = S.Divider(f, C.gold, 0.4)
+  f.rule:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, -(PAD + 23))
+  f.rule:SetPoint("TOPRIGHT", f, "TOPRIGHT", -PAD, -(PAD + 23))
 
-  local inner = (cfg and cfg.w or WIDTH) - PAD * 2
+  f.blocks = {}
+  f.empty = CreateFrame("Button", nil, f)
+  f.empty:RegisterForClicks("LeftButtonUp")
+  f.empty:SetScript("OnClick", function()
+    if ns.UI and ns.UI.Open then ns.UI:Open("plan") end
+  end)
+  f.empty.text = f.empty:CreateFontString(nil, "OVERLAY")
+  f.empty.text:SetFontObject(FT.line)
+  S.Color(f.empty.text, C.objText)
+  f.empty.text:SetPoint("TOPLEFT", f.empty, "TOPLEFT", 0, 0)
+  f.empty.text:SetJustifyH("LEFT")
+  f.empty.text:SetWordWrap(true)
+  f.empty.text:SetText("Nothing planned. Click to open the planner.")
 
-  -- current
-  f.curLabel = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  f.curLabel:SetText("Current:")
-  f.curMeta = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  f.curMeta:SetJustifyH("RIGHT")
-  f.curTitle = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  f.curTitle:SetWidth(inner)
-  f.curTitle:SetJustifyH("LEFT")
-  f.curTitle:SetWordWrap(false)
-  f.curDetail = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-  f.curDetail:SetWidth(inner)
-  f.curDetail:SetJustifyH("LEFT")
-  f.curDetail:SetWordWrap(false)
-  f.steps = {}
-  for i = 1, STEPS_MAX do
-    local s = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    s:SetJustifyH("LEFT")
-    s:SetWordWrap(false)
-    f.steps[i] = s
-  end
-
-  f.skipBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-  f.skipBtn:SetSize(60, 20)
-  f.skipBtn:SetText("Skip")
-  f.skipBtn:SetScript("OnClick", function() PT:Skip() end)
-  f.undoBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-  f.undoBtn:SetSize(60, 20)
-  f.undoBtn:SetText("Undo")
-  f.undoBtn:SetScript("OnClick", function() PT:Undo() end)
-  f.undoBtn:SetScript("OnEnter", function(b)
-    GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
+  f.undo = CreateFrame("Button", nil, f)
+  f.undo:SetHeight(16)
+  f.undo.text = f.undo:CreateFontString(nil, "OVERLAY")
+  f.undo.text:SetFontObject(FT.line)
+  S.Color(f.undo.text, C.gold)
+  f.undo.text:SetPoint("LEFT", f.undo, "LEFT", 0, 0)
+  f.undo:SetScript("OnClick", function() PT:Undo() end)
+  f.undo:SetScript("OnEnter", function(b)
+    S.Color(b.text, C.goldHi)
+    GameTooltip:SetOwner(b, "ANCHOR_LEFT")
     GameTooltip:AddLine("Restore skipped task", 1, 1, 1)
     if PT.lastSkipTitle then GameTooltip:AddLine(PT.lastSkipTitle, 0.8, 0.8, 0.8, true) end
     GameTooltip:Show()
   end)
-  f.undoBtn:SetScript("OnLeave", GameTooltip_Hide)
+  f.undo:SetScript("OnLeave", function(b) S.Color(b.text, C.gold); GameTooltip:Hide() end)
 
-  -- next
-  f.nextLabel = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  f.nextLabel:SetText("Next:")
-  f.nextRows = {}
-  f.more = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-  f.more:SetJustifyH("LEFT")
+  -- Great Vault section
+  f.vaultTitle = f:CreateFontString(nil, "OVERLAY")
+  f.vaultTitle:SetFontObject(FT.cur)
+  S.Color(f.vaultTitle, C.gold)
+  f.vaultTitle:SetText("Great Vault")
+  f.vault = {}
+  for i = 1, 3 do
+    local r = {}
+    r.name = f:CreateFontString(nil, "OVERLAY")
+    r.name:SetFontObject(FT.line)
+    S.Color(r.name, C.objText)
+    r.name:SetJustifyH("LEFT")
+    r.name:SetWidth(70)
+    r.bar = S.Bar(f, 8)
+    r.label = f:CreateFontString(nil, "OVERLAY")
+    r.label:SetFontObject(FT.line)
+    S.Color(r.label, C.objSub)
+    r.label:SetJustifyH("RIGHT")
+    r.label:SetWidth(40)
+    f.vault[i] = r
+  end
 
-  f.footer = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  f.footer:SetWidth(inner)
-  f.footer:SetJustifyH("LEFT")
-  f.footer:SetWordWrap(false)
-  f.extra = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  f.extra:SetWidth(inner)
-  f.extra:SetJustifyH("LEFT")
-  f.extra:SetWordWrap(false)
-  f.empty = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  f.empty:SetWidth(inner)
-  f.empty:SetJustifyH("LEFT")
-  f.empty:SetText("Nothing planned. Open the planner (left-click the minimap button).")
+  f.hint = f:CreateFontString(nil, "OVERLAY")
+  f.hint:SetFontObject(FT.small)
+  S.Color(f.hint, C.objHint)
+  f.hint:SetJustifyH("LEFT")
+  f.hint:SetWordWrap(false)
+  f.hint:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", PAD, PAD)
+  f.hint:SetText("Click: planner \194\183 Right-click: skip")
 
-  -- resizing
+  -- resizing (corner grip; hidden when locked)
   f:SetResizable(true)
   if f.SetResizeBounds then
     f:SetResizeBounds(MIN_W, MIN_H, MAX_W, MAX_H)
@@ -223,8 +277,8 @@ function PT:Create()
   end
   f:SetSize((cfg and cfg.w) or WIDTH, (cfg and cfg.h) or DEFAULT_H)
   local grip = CreateFrame("Button", nil, f)
-  grip:SetSize(16, 16)
-  grip:SetPoint("BOTTOMRIGHT", -2, 2)
+  grip:SetSize(14, 14)
+  grip:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -2, 2)
   grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
   grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
   grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
@@ -246,19 +300,12 @@ function PT:Create()
   end)
 
   self:UpdateLock()
+  self:ApplyHover()
 end
 
 ---------------------------------------------------------------------------
 -- Actions
 ---------------------------------------------------------------------------
-function PT:SaveSize()
-  local cfg, f = DB(), self.frame
-  if not cfg or not f then return end
-  local w, h = f:GetWidth(), f:GetHeight()
-  if type(w) == "number" and w > 0 then cfg.w = math.max(MIN_W, math.min(MAX_W, math.floor(w + 0.5))) end
-  if type(h) == "number" and h > 0 then cfg.h = math.max(MIN_H, math.min(MAX_H, math.floor(h + 0.5))) end
-end
-
 function PT:AfterAct()
   self:Refresh(true)
   if ns.UI and ns.UI.Refresh then pcall(ns.UI.Refresh, ns.UI) end
@@ -290,28 +337,95 @@ function PT:UndoAvailable()
   return self.lastSkipId and GS.TaskUnskip and self.lastSkipAt and (GetTime() - self.lastSkipAt) < UNDO_SECS
 end
 
+function PT:BlockClick(b, button)
+  if button == "RightButton" then
+    if b.current then self:Skip() end
+    return
+  end
+  if ns.UI and ns.UI.Open then ns.UI:Open("plan") end
+end
+
+---------------------------------------------------------------------------
+-- Task blocks
+---------------------------------------------------------------------------
+function PT:Block(i)
+  local f = self.frame
+  local b = f.blocks[i]
+  if b then return b end
+  b = CreateFrame("Button", nil, f)
+  b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  b:EnableMouseWheel(true)
+  b:SetScript("OnMouseWheel", Wheel)
+  b:SetScript("OnClick", function(self, button) PT:BlockClick(self, button) end)
+  b.title = b:CreateFontString(nil, "OVERLAY")
+  b.title:SetJustifyH("LEFT")
+  b.lines = {}
+  for k = 1, 3 do
+    local l = b:CreateFontString(nil, "OVERLAY")
+    l:SetFontObject(FT.line)
+    S.Color(l, C.objText)
+    l:SetJustifyH("LEFT")
+    b.lines[k] = l
+  end
+  f.blocks[i] = b
+  return b
+end
+
+-- Lays out one task block at vertical offset y; returns its height.
+function PT:FillBlock(b, e, current, y, inner)
+  local t = e.task
+  b.task, b.current = t, current
+  b:ClearAllPoints()
+  b:SetPoint("TOPLEFT", self.frame, "TOPLEFT", PAD, -y)
+  b:SetWidth(inner)
+
+  local suffix = " " .. S.Code(C.objSub) .. "\194\183 " .. MinsText(t.mins)
+  if e.times and e.times > 1 then suffix = suffix .. " \195\151" .. e.times end
+  suffix = suffix .. "|r"
+  b.title:SetFontObject(current and FT.cur or FT.task)
+  S.Color(b.title, current and C.gold or C.objTask)
+  b.title:SetWidth(inner)
+  b.title:SetWordWrap(true)
+  MaxLines(b.title, 2)
+  b.title:SetText((current and (S.glyph.arrow .. " ") or "") .. (t.title or "?") .. suffix)
+  b.title:ClearAllPoints()
+  b.title:SetPoint("TOPLEFT", b, "TOPLEFT", 0, 0)
+  local h = Height(b.title) + 3
+
+  local lines = {}
+  if current then
+    local steps = type(t.steps) == "table" and t.steps or nil
+    if steps and #steps > 0 then
+      for i = 1, min(3, #steps) do lines[#lines + 1] = steps[i] end
+    elseif t.detail and t.detail ~= "" then
+      lines[1] = t.detail
+    end
+  elseif t.detail and t.detail ~= "" then
+    lines[1] = t.detail
+  end
+  for k, l in ipairs(b.lines) do
+    local text = lines[k]
+    if not text then
+      l:Hide()
+    else
+      l:SetWidth(inner - 14)
+      l:SetWordWrap(current)
+      MaxLines(l, current and 2 or 1)
+      l:SetText("- " .. text)
+      l:ClearAllPoints()
+      l:SetPoint("TOPLEFT", b, "TOPLEFT", 14, -h)
+      l:Show()
+      h = h + (current and Height(l) or 14) + 1
+    end
+  end
+  b:SetHeight(h)
+  b:Show()
+  return h
+end
+
 ---------------------------------------------------------------------------
 -- Refresh
 ---------------------------------------------------------------------------
-local function Place(fs, anchor, x, y, point)
-  fs:ClearAllPoints()
-  fs:SetPoint(point or "TOPLEFT", anchor, point or "TOPLEFT", x, y)
-end
-
-function PT:NextRow(i)
-  local f = self.frame
-  local r = f.nextRows[i]
-  if r then return r end
-  local l = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  l:SetJustifyH("LEFT")
-  l:SetWordWrap(false)
-  local rt = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-  rt:SetJustifyH("RIGHT")
-  r = { left = l, right = rt }
-  f.nextRows[i] = r
-  return r
-end
-
 function PT:Refresh(now)
   local f = self.frame
   if not f or not f:IsShown() or not GS or not GS.db then return end
@@ -334,116 +448,94 @@ function PT:Refresh(now)
       end
     end
   end
+  self.current = order[1]
 
   local W, H = f:GetWidth(), f:GetHeight()
   if type(W) ~= "number" or W < MIN_W then W = MIN_W end
   if type(H) ~= "number" or H < MIN_H then H = MIN_H end
   local inner = W - PAD * 2
 
-  local filler
-  for _, task in ipairs(tasks) do
-    if task.filler and not task.hidden and not task.skipped then filler = task; break end
-  end
-  -- bottom reserve: footer (+ extra line) + padding
-  local reserve = PAD + 14 + (filler and 14 or 0) + 2
+  f.meta:SetText(fmt("%s \194\183 +%.1f", MinsText(GS.db.budget or 60), gain))
 
-  local y = -PAD - 16
-  local function Row(fs, h, gap)
-    Place(fs, f, PAD, y)
-    fs:Show()
-    y = y - h - (gap or 0)
-  end
-  for _, w in ipairs({ f.curLabel, f.curMeta, f.curTitle, f.curDetail, f.skipBtn, f.undoBtn, f.nextLabel,
-    f.footer, f.extra, f.empty, f.more }) do w:Hide() end
-  for _, s in ipairs(f.steps) do s:Hide() end
-  for _, r in ipairs(f.nextRows) do r.left:Hide(); r.right:Hide() end
-  for _, w in ipairs({ f.curTitle, f.curDetail, f.footer, f.extra, f.empty }) do w:SetWidth(inner) end
+  for _, b in ipairs(f.blocks) do b:Hide() end
+  f.empty:Hide()
+  f.undo:Hide()
+  f.vaultTitle:Hide()
+  for _, r in ipairs(f.vault) do r.name:Hide(); r.bar:Hide(); r.label:Hide() end
 
-  self.current = order[1]
+  local y = PAD + 31
+  local bottom = PAD + 14 + 6 -- hint line
+  local function undoLine()
+    if self:UndoAvailable() then
+      f.undo.text:SetText("Undo skip: " .. (self.lastSkipTitle or ""))
+      f.undo.text:SetWidth(inner)
+      f.undo:ClearAllPoints()
+      f.undo:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, -y)
+      f.undo:SetSize(inner, 16)
+      f.undo:Show()
+      y = y + 20
+    end
+  end
+
   if not order[1] then
-    Row(f.empty, f.empty:GetStringHeight() or 28, 6)
-    -- still allow Undo when everything got skipped
-    if self:UndoAvailable() then
-      f.undoBtn:ClearAllPoints()
-      f.undoBtn:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, y)
-      f.undoBtn:Show()
-      y = y - 26
-    end
+    f.empty.text:SetWidth(inner)
+    f.empty:ClearAllPoints()
+    f.empty:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, -y)
+    local h = Height(f.empty.text)
+    f.empty:SetSize(inner, h)
+    f.empty:Show()
+    y = y + h + 8
+    undoLine()
   else
-    local c = order[1]
-    local tk = c.task
-    Row(f.curLabel, 12, 2)
-    f.curMeta:ClearAllPoints()
-    f.curMeta:SetPoint("TOPRIGHT", f, "TOPRIGHT", -PAD, y + 14)
-    f.curMeta:SetText(MinsText(tk.mins) .. TimesText(c.times) .. (tk.timingNote and (" (" .. tk.timingNote .. ")") or ""))
-    f.curMeta:Show()
-    f.curTitle:SetText(tk.title or "?")
-    Row(f.curTitle, 14, 1)
-    f.curDetail:SetText(tk.detail or "")
-    Row(f.curDetail, 12, 2)
+    local ch = self:FillBlock(self:Block(1), order[1], true, y, inner)
+    y = y + ch + 8
+    undoLine()
 
-    local steps = type(tk.steps) == "table" and tk.steps or nil
-    if steps then
-      for i = 1, math.min(STEPS_MAX, #steps) do
-        local s = f.steps[i]
-        s:SetWidth(inner - 10)
-        s:SetText(steps[i])
-        Place(s, f, PAD + 10, y)
-        s:Show()
-        y = y - 11
+    -- vault section is worth its space if there's room for it beside at least one next task
+    local rows
+    do
+      local ok, res = pcall(GS.VaultGrid, GS, tasks)
+      if ok and type(res) == "table" and #res > 0 then rows = res end
+    end
+    local room = H - y - bottom
+    local showVault = rows and room >= VAULT_H + (order[2] and 40 or 0)
+    local nextRoom = room - (showVault and (VAULT_H + 4) or 0)
+
+    local used, shown = 0, 0
+    for i = 2, min(#order, NEXT_MAX + 1) do
+      local b = self:Block(i)
+      local h = self:FillBlock(b, order[i], false, y + used, inner)
+      if used + h > nextRoom then
+        b:Hide()
+        break
       end
+      used = used + h + 8
+      shown = shown + 1
     end
-    y = y - 2
+    y = y + used + 4
 
-    f.skipBtn:ClearAllPoints()
-    f.skipBtn:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, y)
-    f.skipBtn:Show()
-    if self:UndoAvailable() then
-      f.undoBtn:ClearAllPoints()
-      f.undoBtn:SetPoint("LEFT", f.skipBtn, "RIGHT", 6, 0)
-      f.undoBtn:Show()
-    end
-    y = y - 20 - 6
-
-    if order[2] then
-      local total_next = #order - 1
-      local avail = math.floor((H - reserve + y) / 13) - 1 -- minus the "Next:" label line
-      if avail >= 1 then
-        Row(f.nextLabel, 12, 2)
-        local show = total_next
-        local more = false
-        if total_next > avail then
-          show = math.max(0, avail - 1)
-          more = true
-        end
-        for i = 1, show do
-          local e, r = order[i + 1], self:NextRow(i)
-          r.left:SetWidth(math.max(20, inner - 66))
-          r.left:SetText(e.task.title or "?")
-          r.right:SetText(MinsText(e.task.mins) .. TimesText(e.times))
-          Place(r.left, f, PAD + 6, y)
-          r.right:ClearAllPoints()
-          r.right:SetPoint("TOPRIGHT", f, "TOPRIGHT", -PAD, y)
-          r.left:Show(); r.right:Show()
-          y = y - 13
-        end
-        if more then
-          f.more:SetText(fmt("+%d more", total_next - show))
-          Place(f.more, f, PAD + 6, y)
-          f.more:Show()
+    if showVault then
+      f.vaultTitle:ClearAllPoints()
+      f.vaultTitle:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, -y)
+      f.vaultTitle:Show()
+      y = y + 20
+      for i = 1, 3 do
+        local row, r = rows[i], f.vault[i]
+        if row then
+          r.name:ClearAllPoints(); r.name:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, -(y + 1))
+          r.name:SetText(row.name or row.key)
+          r.label:ClearAllPoints(); r.label:SetPoint("TOPRIGHT", f, "TOPRIGHT", -PAD, -(y + 1))
+          r.label:SetText(fmt("%d/%d", row.progress or 0, row.max or 0))
+          r.bar:ClearAllPoints()
+          r.bar:SetPoint("TOPLEFT", f, "TOPLEFT", PAD + 76, -(y + 4))
+          r.bar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -(PAD + 46), -(y + 4))
+          local full = (row.max or 0) > 0 and (row.progress or 0) >= row.max
+          r.bar:SetFillColor(full and C.green or C.gold)
+          r.bar:SetValue((row.max or 0) > 0 and (row.progress or 0) / row.max or 0)
+          r.name:Show(); r.label:Show(); r.bar:Show()
+          y = y + 16
         end
       end
-    end
-
-    f.footer:SetText(fmt("Planned %s · +%.2f avg ilvl", MinsText(total), gain))
-    f.footer:ClearAllPoints()
-    f.footer:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", PAD, PAD + (filler and 14 or 0) + 2)
-    f.footer:Show()
-    if filler then
-      f.extra:SetText("|cff66ffccExtra time:|r " .. (filler.title or "?"))
-      f.extra:ClearAllPoints()
-      f.extra:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", PAD, PAD + 2)
-      f.extra:Show()
     end
   end
   f.grip:SetShown(not (DB() or {}).locked)
@@ -488,6 +580,7 @@ function PT:Reset()
     self.frame:SetScale(1)
     self.frame:SetSize(WIDTH, DEFAULT_H)
     self:ApplyPoint()
+    self:Refresh(true)
   end
 end
 

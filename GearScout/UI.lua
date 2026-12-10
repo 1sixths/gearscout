@@ -1,28 +1,48 @@
--- GearScout UI: sortable task list with a "minutes today" session planner.
+-- GearScout main window: tabbed planner (Plan / Great Vault / Gear & crests / This week).
 local ADDON, ns = ...
-local GS, D = ns.GS, ns.Data
-local fmt = string.format
+local GS, D, S = ns.GS, ns.Data, ns.Style
+local C, F = S.C, S.F
+local fmt, floor, max, min = string.format, math.floor, math.max, math.min
 
 local UI = {}
 ns.UI = UI
 
-local W, H, ROW_H = 620, 530, 38
-local COL_TIME, COL_GAIN, COL_EFF = -150, -88, -16
+local W, H = 560, 700
+local CW = 522          -- content width inside the scroll area
+local ROW_H, ROW_GAP = 52, 6
+local UNDO_SECS = 60
+
+local TABS = {
+  { key = "plan",  label = "Plan" },
+  { key = "vault", label = "Great Vault" },
+  { key = "gear",  label = "Gear & crests" },
+  { key = "week",  label = "This week" },
+}
+local TAB_OK = { plan = true, vault = true, gear = true, week = true }
+
+local TIME_CHIPS = {
+  { mins = 45,  label = "45 min" },
+  { mins = 60,  label = "1 hour" },
+  { mins = 120, label = "2 hours" },
+  { mins = 600, label = "Week" },
+}
 
 local SORT_BUTTONS = {
   { key = "recommended", label = "Recommended" },
   { key = "time",        label = "Time" },
   { key = "upgrade",     label = "Biggest upgrade" },
-  { key = "efficiency",  label = "Upgrade / hour" },
+  { key = "efficiency",  label = "Upgrade per hour" },
 }
 
-local CAT_COLOR = {
-  vault = "|cffa335ee", prereq = "|cffffd100", loot = "|cffffffff", blocked = "|cff808080",
-}
+local COLS = { eff = -12, gain = -68, time = -126 } -- right edges in "everything" rows
+local GREY = S.Hex("77746d")
+local F18 = S:Font(18, "bold")
 
-local ROLE_LABEL = { TANK = "Tank", HEALER = "Healer", DAMAGER = "DPS" }
+local ROLE_LABEL = GS.ROLE_LABEL or { TANK = "Tank", HEALER = "Healer", DAMAGER = "DPS" }
 
--- Ensure the UI-owned SavedVariables keys exist (safe to call repeatedly).
+---------------------------------------------------------------------------
+-- Defaults and small helpers
+---------------------------------------------------------------------------
 function UI:EnsureDefaults()
   local db = GS.db
   if not db then return end
@@ -31,9 +51,9 @@ function UI:EnsureDefaults()
   if db.minimap.angle == nil then db.minimap.angle = 220 end
   if db.showHidden == nil then db.showHidden = false end
   if db.dungeonRole == nil then db.dungeonRole = "auto" end
+  if not TAB_OK[db.uiTab or ""] then db.uiTab = "plan" end
 end
 
--- Options for the dungeon-role cycle button: auto first, then each role the class can fill.
 function UI:RoleOptions()
   local opts = { "auto" }
   if GS.AvailableRoles then
@@ -51,13 +71,405 @@ local function RoleText(role)
 end
 
 local function MinsText(m)
-  m = math.floor(m + 0.5)
-  if m >= 60 then return fmt("%dh %02dm", math.floor(m / 60), m % 60) end
-  return m .. "m"
+  m = floor((m or 0) + 0.5)
+  if m >= 60 then return fmt("%dh %02dm", floor(m / 60), m % 60) end
+  return m .. " min"
 end
 
+local function ResetText()
+  if not (C_DateAndTime and C_DateAndTime.GetSecondsUntilWeeklyReset) then return nil end
+  local ok, secs = pcall(C_DateAndTime.GetSecondsUntilWeeklyReset)
+  if not ok or type(secs) ~= "number" then return nil end
+  local d, h, m = floor(secs / 86400), floor(secs % 86400 / 3600), floor(secs % 3600 / 60)
+  if d > 0 then return fmt("%dd %dh to reset", d, h) end
+  if h > 0 then return fmt("%dh %dm to reset", h, m) end
+  return fmt("%dm to reset", m)
+end
+
+-- stripe / accent colour: vault purple, gear blue, loot green
+local function CatColor(t)
+  if t.cat == "vault" then return C.purple end
+  if t.cat == "blocked" then return GREY end
+  local ok, tab = pcall(GS.TaskTab, GS, t)
+  if ok and tab == "gear" then return C.blue2 end
+  return C.green
+end
+
+local function TabOf(t)
+  local ok, tab = pcall(GS.TaskTab, GS, t)
+  return ok and tab or "week"
+end
+
+local function MaxLines(fs, n)
+  if fs.SetMaxLines then pcall(fs.SetMaxLines, fs, n) end
+end
+
+local function TextHeight(fs, empty)
+  if empty then return 0 end
+  local h = fs:GetStringHeight()
+  return (type(h) == "number" and h > 0) and h or 14
+end
+
+-- hidden tasks last, skipped just before them, everything else in the given order
+local function OrderList(list, showHidden)
+  local vis, skp, hid = {}, {}, {}
+  for _, t in ipairs(list) do
+    if t.hidden then
+      if showHidden then hid[#hid + 1] = t end
+    elseif t.skipped then
+      skp[#skp + 1] = t
+    else
+      vis[#vis + 1] = t
+    end
+  end
+  for _, t in ipairs(skp) do vis[#vis + 1] = t end
+  for _, t in ipairs(hid) do vis[#vis + 1] = t end
+  return vis
+end
+
+---------------------------------------------------------------------------
+-- Tooltip (steps / why)
+---------------------------------------------------------------------------
+local function ShowTaskTip(owner, t, noSteps)
+  if not t then return end
+  GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+  GameTooltip:AddLine(t.title or "?", 1, 1, 1)
+  if t.detail then GameTooltip:AddLine(t.detail, 0.8, 0.8, 0.8, true) end
+  if t.hidden and t.reason then GameTooltip:AddLine("Hidden: " .. t.reason, 1, 0.6, 0.3, true) end
+  if not noSteps and type(t.steps) == "table" and #t.steps > 0 then
+    GameTooltip:AddLine("Steps:", 1, 0.82, 0)
+    for i, s in ipairs(t.steps) do GameTooltip:AddLine(i .. ". " .. s, 1, 1, 1, true) end
+  end
+  if t.learned then GameTooltip:AddLine("Item level learned from your loot", 0.5, 1, 0.5, true) end
+  if t.timingNote then GameTooltip:AddLine("Time from your own runs", 0.5, 1, 0.5, true) end
+  if t.crestPart then
+    GameTooltip:AddLine(fmt("Crest share of value: +%.2f avg ilvl", t.crestPart), 0.4, 0.8, 1)
+  end
+  if t.filler then GameTooltip:AddLine("Good filler if you have extra time.", 0.4, 1, 0.8) end
+  if t.vaultPart then
+    GameTooltip:AddLine(fmt("Vault share of value: +%.2f avg ilvl", t.vaultPart), 0.64, 0.21, 0.93)
+  end
+  if t.count and t.count > 1 then
+    GameTooltip:AddLine(fmt("Repeatable: up to %d this week", t.count), 0.6, 0.8, 1)
+  end
+  for _, n in ipairs(t.notes or {}) do GameTooltip:AddLine(n, 1, 0.82, 0, true) end
+  if t.approx then GameTooltip:AddLine("Item levels approximate - verify in game.", 1, 0.4, 0.4, true) end
+  if not t.hidden then GameTooltip:AddLine("Right-click: skip / restore", 0.6, 0.6, 0.6) end
+  GameTooltip:Show()
+end
+
+---------------------------------------------------------------------------
+-- Skip / undo
+---------------------------------------------------------------------------
+function UI:UndoAvailable()
+  return self.lastSkipId and GS.TaskUnskip and self.lastSkipAt and (GetTime() - self.lastSkipAt) < UNDO_SECS
+end
+
+function UI:SkipTask(t)
+  if not (t and GS.TaskSkip) then return end
+  GS:TaskSkip(t.id)
+  self.lastSkipId, self.lastSkipTitle = t.id, t.title
+  local stamp = GetTime()
+  self.lastSkipAt = stamp
+  C_Timer.After(UNDO_SECS + 0.5, function()
+    if UI.lastSkipAt == stamp then UI.lastSkipId = nil; UI:Refresh() end
+  end)
+  self:Refresh()
+end
+
+function UI:Undo()
+  local id = self.lastSkipId
+  if not id then return end
+  self.lastSkipId, self.lastSkipTitle, self.lastSkipAt = nil, nil, nil
+  if GS.TaskUnskip then GS:TaskUnskip(id) end
+  self:Refresh()
+end
+
+function UI:ToggleSkip(t)
+  if not t or t.hidden then return end
+  if t.skipped then
+    if GS.TaskUnskip then GS:TaskUnskip(t.id) end
+    self:Refresh()
+  else
+    self:SkipTask(t)
+  end
+end
+
+---------------------------------------------------------------------------
+-- Pools and layout cursor
+---------------------------------------------------------------------------
+local function NewPool(create) return { items = {}, n = 0, create = create } end
+
+local function Take(pool, parent)
+  pool.n = pool.n + 1
+  local it = pool.items[pool.n]
+  if not it then
+    it = pool.create(parent)
+    pool.items[pool.n] = it
+  end
+  it:Show()
+  return it
+end
+
+local function HideUnused(pool)
+  for i = pool.n + 1, #pool.items do pool.items[i]:Hide() end
+end
+
+function UI:Place(obj, h, gap, x)
+  obj:ClearAllPoints()
+  obj:SetPoint("TOPLEFT", self.child, "TOPLEFT", x or 0, -self.y)
+  if h then obj:SetHeight(h) end
+  self.y = self.y + (h or 0) + (gap or 0)
+end
+
+-- text line from the pool: font key, colour, wrap?
+function UI:Text(text, font, color, h, gap, wrap)
+  local fs = Take(self.pools.text, self.child)
+  fs:SetFontObject(F[font] or font)
+  S.Color(fs, color or C.text)
+  fs:SetWidth(CW)
+  fs:SetWordWrap(wrap and true or false)
+  fs:SetJustifyH("LEFT")
+  fs:SetText(text)
+  if wrap then
+    MaxLines(fs, 0)
+    h = TextHeight(fs, text == "")
+  end
+  self:Place(fs, h, gap)
+  return fs
+end
+
+function UI:Caption(text) return self:Text(text, "s11", C.muted, 14, 8) end
+function UI:Heading(text) return self:Text(text, "s14", C.text, 18, 8) end
+function UI:Note(text) return self:Text(text, "r13", C.muted, nil, 10, true) end
+
+---------------------------------------------------------------------------
+-- Task row (compact rows and full-width cards)
+---------------------------------------------------------------------------
+local function CreateRow(parent)
+  local r = CreateFrame("Button", nil, parent)
+  r:SetWidth(CW)
+  S.Skin(r, C.row, 8, nil)
+  r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  r.stripe = r:CreateTexture(nil, "ARTWORK")
+  r.stripe:SetWidth(4)
+  r.title = S.Label(r, "s14", C.text)
+  r.title:SetWordWrap(false)
+  r.detail = S.Label(r, "r12", C.muted)
+  r.detail:SetWordWrap(false)
+  r.gain = S.Label(r, "r13", C.green)
+  r.gain:SetJustifyH("RIGHT")
+  r.time = S.Label(r, "r12", C.muted)
+  r.time:SetJustifyH("RIGHT")
+  r.eff = S.Label(r, "r12", C.muted)
+  r.eff:SetJustifyH("RIGHT")
+  r.steps = S.Label(r, "r12", C.sub)
+  r.steps:SetWordWrap(true)
+
+  r:SetScript("OnEnter", function(row)
+    row:SetFill(C.rowHover)
+    ShowTaskTip(row, row.task, row.mode == "card")
+  end)
+  r:SetScript("OnLeave", function(row)
+    row:SetFill(C.row)
+    GameTooltip:Hide()
+  end)
+  r:SetScript("OnClick", function(row, button)
+    if button ~= "RightButton" then return end
+    UI:ToggleSkip(row.task)
+    GameTooltip:Hide()
+  end)
+  return r
+end
+
+-- mode: "plan" | "week" (two-line rows), "full" (table row), "card" (wrapped, with steps).
+-- Returns the row height.
+local function FillRow(r, t, mode, times)
+  r.task, r.mode = t, mode
+  local grey = t.hidden or t.skipped
+  local full, card = mode == "full", mode == "card"
+  local sc = grey and GREY or CatColor(t)
+  r.stripe:SetColorTexture(sc[1], sc[2], sc[3], 1)
+  r:SetFill(C.row)
+  r:SetBorder((mode == "full" and not grey and t.planned) and C.goldCard or nil)
+
+  -- title
+  local prefix = ""
+  if full and not t.hidden then
+    if t.planned then
+      prefix = S.Code(C.gold) .. ((t.planned > 1) and fmt("\226\152\133\195\151%d|r ", t.planned) or "\226\152\133|r ")
+    elseif t.filler then
+      prefix = "|cff66ffcc\226\151\134|r "
+    end
+  end
+  local title = (t.title or "?") .. (t.skipped and not t.hidden and " (skipped)" or "")
+  r.title:SetText(prefix .. title)
+  S.Color(r.title, grey and GREY or C.text)
+
+  -- right-hand columns
+  local gainTxt = (not t.hidden and (t.value or 0) > 0) and fmt("+%.2f", t.value) or "\226\128\148"
+  local timeTxt = MinsText(t.mins)
+  if times and times > 1 then timeTxt = timeTxt .. " \195\151" .. times end
+  r.gain:SetText(gainTxt)
+  r.time:SetText(timeTxt)
+  S.Color(r.gain, (grey or gainTxt == "\226\128\148") and GREY or C.green)
+  S.Color(r.time, grey and GREY or C.muted)
+  r.gain:ClearAllPoints(); r.time:ClearAllPoints(); r.eff:ClearAllPoints()
+  r.title:ClearAllPoints(); r.detail:ClearAllPoints(); r.steps:ClearAllPoints()
+
+  local textW
+  if full then
+    textW = CW - 26 - 190
+    r.gain:SetPoint("RIGHT", r, "RIGHT", COLS.gain, 0); r.gain:SetWidth(54)
+    r.time:SetPoint("RIGHT", r, "RIGHT", COLS.time, 0); r.time:SetWidth(54)
+    r.eff:SetPoint("RIGHT", r, "RIGHT", COLS.eff, 0); r.eff:SetWidth(54)
+    local effTxt = (not t.hidden and (t.value or 0) > 0) and fmt("%.2f", t.eff or 0) or "\226\128\148"
+    r.eff:SetText(effTxt)
+    S.Color(r.eff, grey and GREY or C.muted)
+    r.eff:Show()
+  else
+    r.eff:Hide()
+    if card then
+      textW = CW - 26 - 140
+      r.time:SetPoint("TOPRIGHT", r, "TOPRIGHT", -12, -13); r.time:SetWidth(64)
+      r.gain:SetPoint("TOPRIGHT", r, "TOPRIGHT", -80, -12); r.gain:SetWidth(56)
+    else
+      textW = CW - 26 - 90
+      r.gain:SetPoint("TOPRIGHT", r, "TOPRIGHT", -12, -9); r.gain:SetWidth(76)
+      r.time:SetPoint("TOPRIGHT", r, "TOPRIGHT", -12, -29); r.time:SetWidth(76)
+    end
+  end
+  r.title:SetWidth(textW)
+  r.detail:SetWidth(textW)
+
+  local detail = t.hidden and (t.reason or t.detail) or t.detail or ""
+  r.detail:SetText(detail)
+  S.Color(r.detail, grey and GREY or C.muted)
+
+  local h = ROW_H
+  if card then
+    r.title:SetPoint("TOPLEFT", r, "TOPLEFT", 26, -11)
+    r.detail:SetWidth(CW - 26 - 14)
+    r.detail:SetWordWrap(true)
+    MaxLines(r.detail, 4)
+    r.detail:SetPoint("TOPLEFT", r, "TOPLEFT", 26, -34)
+    local dh = TextHeight(r.detail, detail == "")
+    h = 34 + dh + 12
+    local steps = (not t.hidden) and type(t.steps) == "table" and t.steps or nil
+    if steps and #steps > 0 then
+      local lines = {}
+      for i = 1, min(8, #steps) do lines[#lines + 1] = "- " .. steps[i] end
+      if #steps > 8 then lines[#lines + 1] = fmt("...and %d more", #steps - 8) end
+      r.steps:SetWidth(CW - 26 - 14)
+      r.steps:SetText(table.concat(lines, "\n"))
+      MaxLines(r.steps, 0)
+      r.steps:SetPoint("TOPLEFT", r, "TOPLEFT", 26, -(34 + dh + 8))
+      r.steps:Show()
+      h = 34 + dh + 8 + TextHeight(r.steps) + 12
+    else
+      r.steps:Hide()
+    end
+    if h < ROW_H then h = ROW_H end
+  else
+    r.detail:SetWordWrap(false)
+    MaxLines(r.detail, 1)
+    r.steps:Hide()
+    if full then
+      r.title:SetPoint("TOPLEFT", r, "TOPLEFT", 26, -9)
+      r.detail:SetPoint("TOPLEFT", r, "TOPLEFT", 26, -29)
+    else
+      r.title:SetPoint("TOPLEFT", r, "TOPLEFT", 26, -9)
+      r.detail:SetPoint("TOPLEFT", r, "TOPLEFT", 26, -29)
+    end
+  end
+  r:SetHeight(h)
+  r.stripe:ClearAllPoints()
+  r.stripe:SetPoint("LEFT", r, "LEFT", 12, 0)
+  r.stripe:SetHeight(h - 24)
+  return h
+end
+
+---------------------------------------------------------------------------
+-- Great Vault group (header, 3-cell grid, tip)
+---------------------------------------------------------------------------
+local GROUP_H = 138
+
+local function CreateGroup(parent)
+  local g = CreateFrame("Frame", nil, parent)
+  g:SetWidth(CW)
+  g.name = S.Label(g, "s14", C.text)
+  g.name:SetPoint("TOPLEFT", g, "TOPLEFT", 0, 0)
+  g.prog = S.Label(g, "r12", C.muted)
+  g.prog:SetJustifyH("RIGHT")
+  g.prog:SetWidth(240)
+  g.prog:SetPoint("TOPRIGHT", g, "TOPRIGHT", 0, -2)
+  g.cells = {}
+  local cw = floor((CW - 16) / 3)
+  for i = 1, 3 do
+    local cell = S.Panel(g, C.ghost, 8, C.border)
+    cell:SetSize(cw, 68)
+    cell:SetPoint("TOPLEFT", g, "TOPLEFT", (i - 1) * (cw + 8), -28)
+    cell.ilvl = S.Label(cell, F18, C.gold)
+    cell.ilvl:SetPoint("CENTER", cell, "CENTER", 0, 9)
+    cell.note = S.Label(cell, "r11", C.muted)
+    cell.note:SetPoint("CENTER", cell, "CENTER", 0, -12)
+    g.cells[i] = cell
+  end
+  g.tip = S.Button(g, "", "tip", function(b)
+    local id = b.taskId
+    if not id then return end
+    if GS.db.pinned == id then GS.db.pinned = nil else GS.db.pinned = id end
+    UI:Refresh()
+  end)
+  g.tip:SetSize(CW, 34)
+  g.tip:SetPoint("TOPLEFT", g, "TOPLEFT", 0, -104)
+  g.tip.text:SetWidth(CW - 24)
+  return g
+end
+
+local function FillGroup(g, row)
+  g.name:SetText(row.name or row.key)
+  g.prog:SetText(fmt("%d / %d %s", row.progress or 0, row.max or 0, row.unit or ""))
+  for i, cell in ipairs(g.cells) do
+    local s = row.slots and row.slots[i]
+    if not s then
+      cell:Hide()
+    else
+      cell:Show()
+      if s.unlocked then
+        cell:SetFill(C.goldCell); cell:SetBorder(C.goldBorder)
+        cell.ilvl:SetText(tostring(s.ilvl or "?")); S.Color(cell.ilvl, C.gold)
+        cell.note:SetText("unlocked")
+      else
+        cell:SetFill(C.ghost); cell:SetBorder(C.border)
+        cell.ilvl:SetText("\226\128\148"); S.Color(cell.ilvl, C.dim)
+        cell.note:SetText(fmt("%d more", s.need or 0))
+      end
+    end
+  end
+  local tip = row.tip
+  local b = g.tip
+  if tip then
+    local pinned = GS.db.pinned == tip.id
+    b.taskId = tip.id
+    b:SetDisabledLook(false)
+    b:SetSelected(pinned)
+    b:SetText(fmt("Best next: %s (~%d min) \194\183 +%.2f%s", tip.title or "?", floor((tip.mins or 0) + 0.5),
+      tip.value or 0, pinned and "  \194\183  added to plan" or ""))
+  else
+    b.taskId = nil
+    b:SetSelected(false)
+    b:SetText("Nothing here would improve your gear right now.")
+    b:SetDisabledLook(true)
+  end
+end
+
+---------------------------------------------------------------------------
+-- Window construction
+---------------------------------------------------------------------------
 function UI:Create()
-  local f = CreateFrame("Frame", "GearScoutFrame", UIParent, "BasicFrameTemplateWithInset")
+  if self.frame then return end
+  local f = S.Panel(UIParent, C.bg, 8, C.border, "GearScoutFrame")
   f:SetSize(W, H)
   f:SetPoint("CENTER")
   f:SetMovable(true)
@@ -71,97 +483,554 @@ function UI:Create()
   tinsert(UISpecialFrames, "GearScoutFrame")
   self.frame = f
 
-  f.title = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  f.title:SetPoint("TOP", 0, -6)
+  -- header
+  local icon = f:CreateTexture(nil, "ARTWORK")
+  icon:SetSize(22, 22)
+  icon:SetPoint("TOPLEFT", f, "TOPLEFT", 20, -17)
+  icon:SetTexture("Interface\\Icons\\INV_Misc_Spyglass_03")
+  icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+  f.title = S.Label(f, "b16", C.text)
+  f.title:SetPoint("LEFT", icon, "RIGHT", 10, 0)
+  f.title:SetText("GearScout")
 
-  -- sort buttons
-  self.sortButtons = {}
-  local x = 12
-  for _, s in ipairs(SORT_BUTTONS) do
-    local b = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-    b:SetSize(s.key == "recommended" and 110 or 124, 22)
-    if s.key == "time" then b:SetWidth(70) end
-    b:SetPoint("TOPLEFT", x, -30)
-    b:SetText(s.label)
-    b:SetScript("OnClick", function()
-      GS.db.sort = s.key
+  local close = S.Button(f, "\195\151", "ghost", function() f:Hide() end, 8)
+  close.autoPad = nil
+  close:SetSize(28, 28)
+  close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -16, -14)
+  self.closeBtn = close
+
+  local gear = S.Button(f, "", "ghost", function() UI:ToggleSettings() end, 8)
+  gear.autoPad = nil
+  gear:SetSize(28, 28)
+  gear:SetPoint("RIGHT", close, "LEFT", -6, 0)
+  gear.icon = gear:CreateTexture(nil, "ARTWORK")
+  gear.icon:SetSize(16, 16)
+  gear.icon:SetPoint("CENTER", gear, "CENTER", 0, 0)
+  gear.icon:SetTexture("Interface\\Icons\\Trade_Engineering")
+  gear.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+  gear:HookScript("OnEnter", function(b)
+    GameTooltip:SetOwner(b, "ANCHOR_BOTTOMLEFT")
+    GameTooltip:AddLine("Settings", 1, 1, 1)
+    GameTooltip:Show()
+  end)
+  gear:HookScript("OnLeave", GameTooltip_Hide)
+  self.gearBtn = gear
+
+  f.sub = S.Label(f, "r12", C.muted)
+  f.sub:SetJustifyH("RIGHT")
+  f.sub:SetPoint("RIGHT", gear, "LEFT", -12, 0)
+
+  -- tabs
+  self.tabButtons = {}
+  local x = 14
+  for _, tab in ipairs(TABS) do
+    local b = S.Button(f, tab.label, "tab", function() UI:SetTab(tab.key) end)
+    b:SetPoint("TOPLEFT", f, "TOPLEFT", x, -56)
+    b.key = tab.key
+    x = x + b:GetWidth() + 4
+    self.tabButtons[#self.tabButtons + 1] = b
+  end
+  local line = S.Divider(f, C.line)
+  line:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -90)
+  line:SetPoint("TOPRIGHT", f, "TOPRIGHT", -16, -90)
+
+  self:CreateBars()
+
+  -- scroll area
+  local area = S.ScrollArea(f)
+  self.area, self.scroll, self.child = area, area.scroll, area.child
+  area.child:SetWidth(CW)
+  self.y = 0
+  self.pools = {
+    row = NewPool(CreateRow),
+    group = NewPool(CreateGroup),
+    text = NewPool(function(parent) return parent:CreateFontString(nil, "OVERLAY") end),
+  }
+
+  self:CreateNowCard()
+
+  self.emptyUndo = S.Button(self.child, "", "primary", function() UI:Undo() end)
+  self.emptyUndo:SetSize(CW, 34)
+  self.emptyUndo:Hide()
+
+  -- footer
+  local fd = S.Divider(f, C.line)
+  fd:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 16, 44)
+  fd:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -16, 44)
+  f.footer = S.Label(f, "r12", C.muted)
+  f.footer:SetWordWrap(false)
+  f.footer:SetWidth(380)
+  f.footer:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 20, 15)
+  self.seeAll = S.Button(f, "See everything", "link", function() UI:SetView("all") end)
+  self.seeAll:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -18, 10)
+
+  self:CreateSettings()
+  self:SetBars("plan")
+
+  f:SetScript("OnShow", function() UI:Refresh() end)
+  f:SetScript("OnHide", function()
+    UI:CloseSettings()
+    if UI.customBox then UI.customBox:ClearFocus() end
+  end)
+end
+
+-- sticky bars under the tabs: time chips (Plan) and Back + sort chips (everything view)
+function UI:CreateBars()
+  local f = self.frame
+  local plan = CreateFrame("Frame", nil, f)
+  plan:SetSize(CW, 44)
+  plan:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -98)
+  self.planBar = plan
+  self.chips = {}
+  local gap, n = 8, 5
+  local cw = floor((CW - gap * (n - 1)) / n)
+  for i, c in ipairs(TIME_CHIPS) do
+    local b = S.Button(plan, c.label, "chip", function()
+      GS.db.budget = c.mins
       UI:Refresh()
     end)
-    b.key = s.key
-    x = x + b:GetWidth() + 4
-    self.sortButtons[#self.sortButtons + 1] = b
+    b:SetSize(cw, 32)
+    b:SetPoint("TOPLEFT", plan, "TOPLEFT", (i - 1) * (cw + gap), -6)
+    b.mins = c.mins
+    self.chips[i] = b
   end
+  local custom = S.Button(plan, "Custom", "chip", function() UI:OpenCustom() end)
+  custom:SetSize(cw, 32)
+  custom:SetPoint("TOPLEFT", plan, "TOPLEFT", 4 * (cw + gap), -6)
+  self.customChip = custom
 
-  -- time budget + plan
-  local lbl = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  lbl:SetPoint("TOPLEFT", 14, -62)
-  lbl:SetText("Minutes I have today:")
-  local eb = CreateFrame("EditBox", nil, f, "InputBoxTemplate")
-  eb:SetSize(44, 20)
-  eb:SetPoint("LEFT", lbl, "RIGHT", 10, 0)
+  local eb = CreateFrame("EditBox", nil, plan)
+  eb:SetSize(cw, 32)
+  eb:SetPoint("TOPLEFT", plan, "TOPLEFT", 4 * (cw + gap), -6)
+  S.Skin(eb, C.ghost, 8, C.goldBorder)
+  eb:SetFontObject(F.s13)
+  eb:SetJustifyH("CENTER")
+  eb:SetTextInsets(8, 8, 0, 0)
   eb:SetAutoFocus(false)
   eb:SetNumeric(true)
   eb:SetMaxLetters(4)
-  eb:SetScript("OnEnterPressed", function(e)
-    GS.db.budget = tonumber(e:GetText()) or GS.db.budget
-    e:ClearFocus()
-    UI:Refresh()
-  end)
-  eb:SetScript("OnEscapePressed", function(e) e:ClearFocus() end)
-  self.budgetBox = eb
-
-  local plan = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-  plan:SetSize(80, 22)
-  plan:SetPoint("LEFT", eb, "RIGHT", 8, 0)
-  plan:SetText("Plan it")
-  plan:SetScript("OnClick", function()
-    GS.db.budget = tonumber(eb:GetText()) or GS.db.budget
-    eb:ClearFocus()
-    UI:Refresh()
-  end)
-
-  local solo = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
-  solo:SetSize(24, 24)
-  solo:SetPoint("LEFT", plan, "RIGHT", 16, 0)
-  solo:SetScript("OnClick", function(c)
-    GS.db.soloOnly = c:GetChecked() and true or false
-    UI:Refresh()
-  end)
-  local soloText = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  soloText:SetPoint("LEFT", solo, "RIGHT", 2, 0)
-  soloText:SetText("Solo content only")
-  self.soloCheck = solo
-
-  -- second control row: minimap, hidden tasks, dungeon role, tracker
-  local function Check(text, x, onClick)
-    local c = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
-    c:SetSize(24, 24)
-    c:SetPoint("TOPLEFT", x, -86)
-    c:SetScript("OnClick", onClick)
-    local fs = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    fs:SetPoint("LEFT", c, "RIGHT", 2, 0)
-    fs:SetText(text)
-    return c, fs
+  eb:Hide()
+  local function closeCustom()
+    eb:Hide()
+    custom:Show()
   end
-  local mm, mmText = Check("Minimap button", 10, function(c)
+  eb:SetScript("OnEnterPressed", function(e)
+    local v = tonumber(e:GetText())
+    if v and v > 0 then GS.db.budget = max(5, min(2000, floor(v))) end
+    e:ClearFocus()
+    closeCustom()
+    UI:Refresh()
+  end)
+  eb:SetScript("OnEscapePressed", function(e) e:ClearFocus(); closeCustom() end)
+  eb:SetScript("OnEditFocusLost", function() closeCustom() end)
+  self.customBox = eb
+
+  local all = CreateFrame("Frame", nil, f)
+  all:SetSize(CW, 66)
+  all:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -98)
+  all:Hide()
+  self.allBar = all
+  local back = S.Button(all, "Back", "ghost", function() UI:SetView("plan") end)
+  back:SetHeight(28)
+  back:SetPoint("TOPLEFT", all, "TOPLEFT", 0, -4)
+  self.sortButtons = {}
+  local sx = back:GetWidth() + 8
+  for _, s in ipairs(SORT_BUTTONS) do
+    local b = S.Button(all, s.label, "chip", function()
+      GS.db.sort = s.key
+      UI:Refresh()
+    end)
+    b:SetHeight(28)
+    b:FitWidth(12)
+    b:SetPoint("TOPLEFT", all, "TOPLEFT", sx, -4)
+    sx = sx + b:GetWidth() + 6
+    b.key = s.key
+    self.sortButtons[#self.sortButtons + 1] = b
+  end
+  local function Head(text, x)
+    local fs = S.Label(all, "r11", C.muted)
+    fs:SetJustifyH("RIGHT")
+    fs:SetWidth(56)
+    fs:SetPoint("TOPRIGHT", all, "TOPRIGHT", x, -42)
+    fs:SetText(text)
+  end
+  Head("per hour", COLS.eff)
+  Head("+avg ilvl", COLS.gain)
+  Head("time", COLS.time)
+  local th = S.Label(all, "r11", C.muted)
+  th:SetPoint("TOPLEFT", all, "TOPLEFT", 26, -42)
+  th:SetText("Task")
+end
+
+function UI:OpenCustom()
+  self.customChip:Hide()
+  self.customBox:SetText(tostring(GS.db.budget or 60))
+  self.customBox:Show()
+  self.customBox:SetFocus()
+  if self.customBox.HighlightText then self.customBox:HighlightText() end
+end
+
+function UI:SetBars(view)
+  local f = self.frame
+  local barH = (view == "plan") and 44 or (view == "all" and 66 or 0)
+  self.planBar:SetShown(view == "plan")
+  self.allBar:SetShown(view == "all")
+  local sf = self.scroll
+  sf:ClearAllPoints()
+  sf:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -(98 + barH))
+  sf:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -22, 50)
+  self.seeAll:SetShown(view == "plan")
+end
+
+---------------------------------------------------------------------------
+-- "Do this now" card
+---------------------------------------------------------------------------
+function UI:CreateNowCard()
+  local n = S.Panel(self.child, C.panel, 8, C.goldCard)
+  n:SetWidth(CW)
+  n:Hide()
+  n.label = S.Label(n, "s11", C.gold)
+  n.label:SetText("DO THIS NOW")
+  n.title = S.Label(n, "b20", C.text)
+  n.title:SetWordWrap(false)
+  n.meta = S.Label(n, "r13", C.muted)
+  n.meta:SetJustifyH("RIGHT")
+  n.meta:SetWidth(120)
+  n.detail = S.Label(n, "r13", C.sub)
+  n.detail:SetWordWrap(true)
+  n.chips = {}
+  for i = 1, 5 do n.chips[i] = S.Chip(n, "", C.sub, C.grayBg) end
+  n.steps = S.Label(n, "r12", C.sub)
+  n.steps:SetWordWrap(true)
+  n.skip = S.Button(n, "Skip", "ghost", function() UI:SkipTask(n.task) end)
+  n.skip:SetWidth(80)
+  n.why = S.Button(n, "Why this?", "ghost", function()
+    UI.whyOpen = not UI.whyOpen
+    UI:Refresh()
+  end)
+  n.why:SetWidth(112)
+  n.undo = S.Button(n, "Undo skip", "primary", function() UI:Undo() end)
+  n.undo:SetWidth(104)
+  n.undo:HookScript("OnEnter", function(b)
+    GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
+    GameTooltip:AddLine("Restore skipped task", 1, 1, 1)
+    if UI.lastSkipTitle then GameTooltip:AddLine(UI.lastSkipTitle, 0.8, 0.8, 0.8, true) end
+    GameTooltip:Show()
+  end)
+  n.undo:HookScript("OnLeave", GameTooltip_Hide)
+  n.whyBox = S.Panel(n, C.row, 8, nil)
+  n.whyText = S.Label(n.whyBox, "r12", C.sub)
+  n.whyText:SetWordWrap(true)
+  n.whyText:SetPoint("TOPLEFT", n.whyBox, "TOPLEFT", 12, -10)
+  self.now = n
+end
+
+function UI:LayoutNow(cur)
+  local n, t = self.now, cur.task
+  local inner = CW - 32
+  n.task = t
+  n:Show()
+  local y = 16
+  n.label:ClearAllPoints(); n.label:SetPoint("TOPLEFT", n, "TOPLEFT", 16, -y)
+  y = y + 20
+
+  n.title:SetWidth(inner - 110)
+  n.title:SetText(t.title or "?")
+  n.title:ClearAllPoints(); n.title:SetPoint("TOPLEFT", n, "TOPLEFT", 16, -y)
+  local meta = "~" .. MinsText(t.mins)
+  if cur.times and cur.times > 1 then meta = meta .. " \195\151" .. cur.times end
+  if t.timingNote then meta = meta .. " (" .. t.timingNote .. ")" end
+  n.meta:SetText(meta)
+  n.meta:ClearAllPoints(); n.meta:SetPoint("TOPRIGHT", n, "TOPRIGHT", -16, -(y + 6))
+  y = y + 32
+
+  local detail = t.detail or ""
+  n.detail:SetWidth(inner)
+  n.detail:SetText(detail)
+  MaxLines(n.detail, 4)
+  n.detail:ClearAllPoints(); n.detail:SetPoint("TOPLEFT", n, "TOPLEFT", 16, -y)
+  n.detail:SetShown(detail ~= "")
+  y = y + (detail ~= "" and (TextHeight(n.detail) + 12) or 0)
+
+  -- chips
+  local specs = {}
+  if (t.value or 0) > 0 then specs[#specs + 1] = { fmt("+%.2f avg ilvl", t.value), C.green, C.greenBg } end
+  if (t.vaultPart or 0) > 0 then specs[#specs + 1] = { fmt("Vault +%.2f", t.vaultPart), C.blue, C.blueBg } end
+  if (t.crestPart or 0) > 0 then specs[#specs + 1] = { fmt("Crests +%.2f", t.crestPart), C.purple, C.purpleBg } end
+  if t.learned then specs[#specs + 1] = { "ilvl from your loot", C.sub, C.grayBg } end
+  if t.approx then specs[#specs + 1] = { "estimate", C.sub, C.grayBg } end
+  local cx, row = 0, 0
+  for i, chip in ipairs(n.chips) do
+    local s = specs[i]
+    if not s then
+      chip:Hide()
+    else
+      chip:SetText(s[1]); chip:SetColors(s[2], s[3]); chip:Show()
+      local w = chip:GetWidth()
+      if type(w) ~= "number" then w = 80 end
+      if cx > 0 and cx + w > inner then cx = 0; row = row + 1 end
+      chip:ClearAllPoints()
+      chip:SetPoint("TOPLEFT", n, "TOPLEFT", 16 + cx, -(y + row * 30))
+      cx = cx + w + 8
+    end
+  end
+  if #specs > 0 then y = y + (row + 1) * 22 + row * 8 + 12 end
+
+  -- steps (up to 3)
+  local steps = type(t.steps) == "table" and t.steps or nil
+  if steps and #steps > 0 then
+    local lines = {}
+    for i = 1, min(3, #steps) do lines[#lines + 1] = "- " .. steps[i] end
+    n.steps:SetWidth(inner)
+    n.steps:SetText(table.concat(lines, "\n"))
+    MaxLines(n.steps, 6)
+    n.steps:ClearAllPoints(); n.steps:SetPoint("TOPLEFT", n, "TOPLEFT", 16, -y)
+    n.steps:Show()
+    y = y + TextHeight(n.steps) + 12
+  else
+    n.steps:Hide()
+  end
+
+  -- buttons
+  n.skip:ClearAllPoints(); n.skip:SetPoint("TOPLEFT", n, "TOPLEFT", 16, -y)
+  n.why:ClearAllPoints(); n.why:SetPoint("LEFT", n.skip, "RIGHT", 8, 0)
+  n.why:SetSelected(self.whyOpen)
+  n.undo:ClearAllPoints(); n.undo:SetPoint("LEFT", n.why, "RIGHT", 8, 0)
+  n.undo:SetShown(self:UndoAvailable() and true or false)
+  y = y + 34
+
+  -- why box
+  if self.whyOpen then
+    local ok, lines = pcall(GS.WhyText, GS, t)
+    if not ok or type(lines) ~= "table" then lines = {} end
+    n.whyText:SetWidth(inner - 24)
+    n.whyText:SetText(table.concat(lines, "\n"))
+    MaxLines(n.whyText, 0)
+    local bh = TextHeight(n.whyText) + 20
+    n.whyBox:ClearAllPoints()
+    n.whyBox:SetPoint("TOPLEFT", n, "TOPLEFT", 16, -(y + 10))
+    n.whyBox:SetSize(inner, bh)
+    n.whyBox:Show()
+    y = y + 10 + bh
+  else
+    n.whyBox:Hide()
+  end
+  y = y + 16
+  self:Place(n, y, 18)
+end
+
+---------------------------------------------------------------------------
+-- Views
+---------------------------------------------------------------------------
+function UI:LayoutPlan(d)
+  local cur = d.order[1]
+  if cur then
+    self:LayoutNow(cur)
+  else
+    self.now:Hide()
+    local first = d.tasks[1]
+    if first and first.id == "level" then
+      self:Heading(first.title)
+      self:Note(first.detail or "")
+    else
+      self:Heading("Nothing to plan right now")
+      self:Note("Nothing in your list fits in this much time, or everything is done or skipped. "
+        .. "Try a longer time budget, or open \"See everything\" to browse every task.")
+    end
+    if self:UndoAvailable() then
+      local b = self.emptyUndo
+      b:SetText("Undo skip: " .. (self.lastSkipTitle or ""))
+      b:Show()
+      self:Place(b, 34, 12)
+    end
+  end
+  if #d.order > 1 then
+    self:Caption("THEN")
+    for i = 2, #d.order do
+      local e = d.order[i]
+      local row = Take(self.pools.row, self.child)
+      local h = FillRow(row, e.task, "plan", e.times)
+      self:Place(row, h, ROW_GAP)
+    end
+  end
+end
+
+function UI:LayoutAll(d)
+  local list = {}
+  for _, t in ipairs(d.tasks) do list[#list + 1] = t end
+  GS:Sort(list, GS.db.sort)
+  list = OrderList(list, GS.db.showHidden)
+  if #list == 0 then self:Note("No tasks to show.") end
+  for _, t in ipairs(list) do
+    local row = Take(self.pools.row, self.child)
+    local h = FillRow(row, t, "full")
+    self:Place(row, h, 4)
+  end
+end
+
+function UI:LayoutVault(d)
+  local ok, rows = pcall(GS.VaultGrid, GS, d.tasks)
+  if not ok or type(rows) ~= "table" or #rows == 0 then
+    self:Note("No Great Vault information yet. Open the Great Vault once, or come back at max level.")
+    return
+  end
+  for _, row in ipairs(rows) do
+    local g = Take(self.pools.group, self.child)
+    FillGroup(g, row)
+    self:Place(g, GROUP_H, 18)
+  end
+end
+
+local GEAR_SECTIONS = {
+  { title = "Upgrade with crests", test = function(id) return id == "spend_crests" end },
+  { title = "Trade crests",        test = function(id) return id:match("^trade_") ~= nil end },
+  { title = "Tier set",            test = function(id) return id:match("^tier_") ~= nil end },
+  { title = "World quest upgrades", test = function(id) return id:match("^wq_") ~= nil end },
+  { title = "Great Vault rewards", test = function(id) return id == "vault_loot" end },
+}
+
+function UI:LayoutGear(d)
+  local list = {}
+  for _, t in ipairs(d.tasks) do
+    if TabOf(t) == "gear" then list[#list + 1] = t end
+  end
+  GS:Sort(list, "efficiency")
+  list = OrderList(list, GS.db.showHidden)
+  if #list == 0 then
+    self:Heading("Nothing to do for gear right now")
+    self:Note("No crest upgrades, trades, tier pieces, world quest upgrades or vault rewards are worth doing at the moment.")
+    return
+  end
+  local used = {}
+  local function Section(title, items)
+    if #items == 0 then return end
+    self:Heading(title)
+    for _, t in ipairs(items) do
+      local row = Take(self.pools.row, self.child)
+      local h = FillRow(row, t, "card")
+      self:Place(row, h, ROW_GAP)
+    end
+    self.y = self.y + 12
+  end
+  for _, sec in ipairs(GEAR_SECTIONS) do
+    local items = {}
+    for _, t in ipairs(list) do
+      if not used[t] and sec.test(t.id or "") then items[#items + 1] = t; used[t] = true end
+    end
+    Section(sec.title, items)
+  end
+  local rest = {}
+  for _, t in ipairs(list) do if not used[t] then rest[#rest + 1] = t end end
+  Section("More", rest)
+end
+
+function UI:LayoutWeek(d)
+  local k = GS.keys
+  if k and k.found then
+    self:Text(fmt("Keys: %d (+%d shards, %d shard room)", k.keys or 0, k.shards or 0, k.shardRoom or 0),
+      "r12", C.muted, 14, 10)
+  end
+  local list = {}
+  for _, t in ipairs(d.tasks) do
+    if TabOf(t) == "week" then list[#list + 1] = t end
+  end
+  GS:Sort(list, "efficiency")
+  list = OrderList(list, GS.db.showHidden)
+  if #list == 0 then
+    self:Heading("Nothing else this week")
+    self:Note("No events, hunts, caches, delves, dungeons or raid bosses would improve your gear right now.")
+    return
+  end
+  for _, t in ipairs(list) do
+    local row = Take(self.pools.row, self.child)
+    local h = FillRow(row, t, "week", (t.count and t.count > 1) and t.count or nil)
+    self:Place(row, h, ROW_GAP)
+  end
+end
+
+---------------------------------------------------------------------------
+-- Tabs / views
+---------------------------------------------------------------------------
+function UI:SetTab(key)
+  if not TAB_OK[key] then key = "plan" end
+  GS.db.uiTab = key
+  self.view = "plan"
+  self:CloseSettings()
+  if self.area then self.area:ScrollToTop() end
+  self:Refresh()
+end
+
+function UI:SetView(v)
+  self.view = (v == "all") and "all" or "plan"
+  if self.area then self.area:ScrollToTop() end
+  self:Refresh()
+end
+
+-- Open the window on a tab (used by the objective tracker).
+function UI:Open(tab)
+  if not GS.db then return end
+  if not self.frame then self:Create() end
+  self:EnsureDefaults()
+  if tab and TAB_OK[tab] then GS.db.uiTab = tab end
+  self.view = "plan"
+  if self.area then self.area:ScrollToTop() end
+  if self.frame:IsShown() then self:Refresh() else self.frame:Show() end
+end
+
+---------------------------------------------------------------------------
+-- Settings popover
+---------------------------------------------------------------------------
+function UI:CreateSettings()
+  local f = self.frame
+  local pop = S.Panel(f, C.panel, 8, C.border)
+  pop:SetSize(294, 296)
+  pop:SetPoint("TOPRIGHT", f, "TOPRIGHT", -16, -48)
+  pop:SetFrameStrata("DIALOG")
+  pop:SetFrameLevel(120)
+  pop:EnableMouse(true)
+  pop:Hide()
+  local catcher = CreateFrame("Button", nil, f)
+  catcher:SetAllPoints(f)
+  catcher:SetFrameStrata("DIALOG")
+  catcher:SetFrameLevel(100)
+  catcher:SetScript("OnClick", function() UI:CloseSettings() end)
+  catcher:Hide()
+  pop:SetScript("OnShow", function() catcher:Show() end)
+  pop:SetScript("OnHide", function() catcher:Hide() end)
+  self.settings, self.catcher = pop, catcher
+
+  local title = S.Label(pop, "s14", C.text)
+  title:SetPoint("TOPLEFT", pop, "TOPLEFT", 18, -16)
+  title:SetText("Settings")
+
+  local function Check(text, y, onClick)
+    local c = S.Checkbox(pop, text, onClick, 258)
+    c:SetPoint("TOPLEFT", pop, "TOPLEFT", 18, -y)
+    return c
+  end
+  self.minimapCheck = Check("Minimap button", 46, function(c)
     UI:EnsureDefaults()
     GS.db.minimap.hide = not c:GetChecked()
     if ns.Minimap and ns.Minimap.Update then ns.Minimap:Update() end
   end)
-  self.minimapCheck = mm
-  local hid = Check("Show hidden tasks", 128, function(c)
+  self.soloCheck = Check("Solo content only", 74, function(c)
+    GS.db.soloOnly = c:GetChecked() and true or false
+    UI:Refresh()
+  end)
+  self.hiddenCheck = Check("Show hidden tasks", 102, function(c)
     GS.db.showHidden = c:GetChecked() and true or false
     UI:Refresh()
   end)
-  self.hiddenCheck = hid
+  self.logCheck = Check("Testing log", 130, function(c)
+    if ns.Tracker and ns.Tracker.SetLogging then ns.Tracker:SetLogging(c:GetChecked() and true or false) end
+  end)
+  local note = S.Label(pop, "r11", C.muted)
+  note:SetWidth(250)
+  note:SetWordWrap(true)
+  note:SetPoint("TOPLEFT", pop, "TOPLEFT", 44, -154)
+  note:SetText("Records quests and loot so Sam can improve GearScout")
 
-  local roleLbl = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  roleLbl:SetPoint("TOPLEFT", 270, -91)
-  roleLbl:SetText("Dungeon role:")
-  local role = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-  role:SetSize(130, 22)
-  role:SetPoint("LEFT", roleLbl, "RIGHT", 6, 0)
-  role:SetScript("OnClick", function()
+  local role = S.Button(pop, "", "ghost", function()
     UI:EnsureDefaults()
     local opts = UI:RoleOptions()
     local cur = 1
@@ -169,229 +1038,118 @@ function UI:Create()
     GS.db.dungeonRole = opts[(cur % #opts) + 1]
     UI:Refresh()
   end)
-  role:SetScript("OnEnter", function(b)
+  role.autoPad = nil
+  role:SetSize(258, 32)
+  role:SetPoint("TOPLEFT", pop, "TOPLEFT", 18, -196)
+  role:HookScript("OnEnter", function(b)
     GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
     GameTooltip:AddLine("Dungeon role", 1, 1, 1)
     GameTooltip:AddLine("Click to cycle: Auto, then each role your class can fill.", 0.8, 0.8, 0.8, true)
     GameTooltip:Show()
   end)
-  role:SetScript("OnLeave", GameTooltip_Hide)
+  role:HookScript("OnLeave", GameTooltip_Hide)
   self.roleButton = role
 
-  local trk = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-  trk:SetSize(80, 22)
-  trk:SetPoint("TOPRIGHT", -14, -87)
-  trk:SetText("Tracker")
-  trk:SetScript("OnClick", function()
+  local trk = S.Button(pop, "Open tracker", "ghost", function()
     if ns.PlanTracker and ns.PlanTracker.Toggle then ns.PlanTracker:Toggle() end
   end)
-
-  -- column headers
-  local function Header(text, xOff, anchor)
-    local h = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    h:SetPoint(anchor, f, "TOP" .. anchor, xOff, -116)
-    h:SetText(text)
-    return h
-  end
-  Header("Task", 16, "LEFT")
-  Header("Time", COL_TIME - 30, "RIGHT")
-  Header("+avg ilvl", COL_GAIN - 18, "RIGHT")
-  Header("per hour", COL_EFF - 18, "RIGHT")
-
-  -- scroll list
-  local sf = CreateFrame("ScrollFrame", nil, f, "UIPanelScrollFrameTemplate")
-  sf:SetPoint("TOPLEFT", 8, -130)
-  sf:SetPoint("BOTTOMRIGHT", -30, 34)
-  local child = CreateFrame("Frame", nil, sf)
-  child:SetSize(W - 40, 10)
-  sf:SetScrollChild(child)
-  self.scroll, self.child, self.rows = sf, child, {}
-
-  f.footer = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  f.footer:SetPoint("BOTTOMLEFT", 14, 12)
-  f.footer:SetPoint("BOTTOMRIGHT", -150, 12)
-
-  -- Testing log: same setting as /gsc log, saved between sessions.
-  local lg = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
-  lg:SetSize(22, 22)
-  lg:SetPoint("BOTTOMRIGHT", -112, 6)
-  lg:SetScript("OnClick", function(c)
-    if ns.Tracker and ns.Tracker.SetLogging then ns.Tracker:SetLogging(c:GetChecked() and true or false) end
-  end)
-  lg:SetScript("OnEnter", function(b)
-    GameTooltip:SetOwner(b, "ANCHOR_TOPRIGHT")
-    GameTooltip:AddLine("Testing log", 1, 1, 1)
-    GameTooltip:AddLine("Records quests and loot so Sam can improve GearScout. Safe to leave on; it stays on until you untick it. Send it with Sixths Scout Helper, option 4.", 0.8, 0.8, 0.8, true)
-    GameTooltip:Show()
-  end)
-  lg:SetScript("OnLeave", GameTooltip_Hide)
-  local lgText = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  lgText:SetPoint("LEFT", lg, "RIGHT", 1, 0)
-  lgText:SetText("Testing log")
-  self.logCheck = lg
-  f.footer:SetJustifyH("LEFT")
-
-  f:SetScript("OnShow", function() UI:Refresh() end)
+  trk.autoPad = nil
+  trk:SetSize(258, 32)
+  trk:SetPoint("TOPLEFT", pop, "TOPLEFT", 18, -240)
+  self.trackerButton = trk
 end
 
-function UI:GetRow(i)
-  local r = self.rows[i]
-  if r then return r end
-  r = CreateFrame("Button", nil, self.child)
-  r:SetHeight(ROW_H)
-  r:SetPoint("TOPLEFT", 0, -(i - 1) * ROW_H)
-  r:SetPoint("RIGHT", self.child, "RIGHT", 0, 0)
-  r:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-
-  r.bg = r:CreateTexture(nil, "BACKGROUND")
-  r.bg:SetAllPoints()
-  r.bg:SetColorTexture(1, 0.82, 0, 0.08)
-
-  r.title = r:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  r.title:SetPoint("TOPLEFT", 8, -4)
-  r.title:SetPoint("RIGHT", r, "RIGHT", -190, 0)
-  r.title:SetJustifyH("LEFT")
-  r.title:SetWordWrap(false)
-
-  r.detail = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-  r.detail:SetPoint("TOPLEFT", 8, -20)
-  r.detail:SetPoint("RIGHT", r, "RIGHT", -190, 0)
-  r.detail:SetJustifyH("LEFT")
-  r.detail:SetWordWrap(false)
-
-  local function Col(x)
-    local fs = r:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    fs:SetPoint("RIGHT", r, "RIGHT", x, 0)
-    fs:SetJustifyH("RIGHT")
-    return fs
-  end
-  r.time, r.gain, r.eff = Col(COL_TIME), Col(COL_GAIN), Col(COL_EFF)
-
-  r:SetScript("OnEnter", function(row)
-    local t = row.task
-    if not t then return end
-    GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
-    GameTooltip:AddLine(t.title, 1, 1, 1)
-    GameTooltip:AddLine(t.detail, 0.8, 0.8, 0.8, true)
-    if t.hidden and t.reason then GameTooltip:AddLine("Hidden: " .. t.reason, 1, 0.6, 0.3, true) end
-    if type(t.steps) == "table" and #t.steps > 0 then
-      GameTooltip:AddLine("Steps:", 1, 0.82, 0)
-      for i, s in ipairs(t.steps) do GameTooltip:AddLine(i .. ". " .. s, 1, 1, 1, true) end
-    end
-    if t.learned then GameTooltip:AddLine("Item level learned from your loot", 0.5, 1, 0.5, true) end
-    if t.timingNote then GameTooltip:AddLine("Time from your own runs", 0.5, 1, 0.5, true) end
-    if t.crestPart then
-      GameTooltip:AddLine(fmt("Crest share of value: +%.2f avg ilvl", t.crestPart), 0.4, 0.8, 1)
-    end
-    if t.filler then GameTooltip:AddLine("Good filler if you have extra time.", 0.4, 1, 0.8) end
-    if t.vaultPart then
-      GameTooltip:AddLine(fmt("Vault share of value: +%.2f avg ilvl", t.vaultPart), 0.64, 0.21, 0.93)
-    end
-    if t.count and t.count > 1 then
-      GameTooltip:AddLine(fmt("Repeatable: up to %d this week", t.count), 0.6, 0.8, 1)
-    end
-    for _, n in ipairs(t.notes or {}) do GameTooltip:AddLine(n, 1, 0.82, 0, true) end
-    if t.approx then GameTooltip:AddLine("Item levels approximate — verify in game.", 1, 0.4, 0.4, true) end
-    if not t.hidden then GameTooltip:AddLine("Right-click: skip / restore", 0.6, 0.6, 0.6) end
-    GameTooltip:Show()
-  end)
-  r:SetScript("OnLeave", GameTooltip_Hide)
-  r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-  r:SetScript("OnClick", function(row, button)
-    local t = row.task
-    if button ~= "RightButton" or not t or t.hidden then return end
-    if t.skipped then
-      if GS.TaskUnskip then GS:TaskUnskip(t.id) end
-    elseif GS.TaskSkip then
-      GS:TaskSkip(t.id)
-    end
-    UI:Refresh()
-    GameTooltip:Hide()
-  end)
-
-  self.rows[i] = r
-  return r
+function UI:ToggleSettings()
+  if not self.settings then return end
+  if self.settings:IsShown() then self:CloseSettings() else self.settings:Show() end
 end
 
+function UI:CloseSettings()
+  if self.settings then self.settings:Hide() end
+end
+
+---------------------------------------------------------------------------
+-- Refresh
+---------------------------------------------------------------------------
 function UI:Refresh()
-  if not self.frame or not self.frame:IsShown() then return end
-  local db = GS.db
+  if not self.frame or not self.frame:IsShown() or not GS.db then return end
   self:EnsureDefaults()
+  local db = GS.db
   local tasks = GS:BuildTasks()
   local planMins, planGain, leftover = GS:Plan(tasks, db.budget)
-  GS:Sort(tasks, db.sort)
-  -- stable partition: hidden tasks go last regardless of sort mode
-  do
-    local vis, skp, hid = {}, {}, {}
-    for _, t in ipairs(tasks) do
-      if t.hidden then
-        if db.showHidden then hid[#hid + 1] = t end
-      elseif t.skipped then
-        skp[#skp + 1] = t
-      else
-        vis[#vis + 1] = t
-      end
-    end
-    for _, t in ipairs(skp) do vis[#vis + 1] = t end
-    for _, t in ipairs(hid) do vis[#vis + 1] = t end
-    tasks = vis
+  local order = {}
+  for _, e in ipairs(GS.planOrder or {}) do
+    if e.task and not e.task.hidden and not e.task.skipped then order[#order + 1] = e end
   end
+  local d = { tasks = tasks, order = order, mins = planMins or 0, gain = planGain or 0, leftover = leftover or 0 }
 
-  self.frame.title:SetText(fmt("GearScout — %.1f equipped ilvl", GS.avg))
-  self.budgetBox:SetText(tostring(db.budget))
-  self.soloCheck:SetChecked(db.soloOnly)
+  -- header
+  local who = (UnitName and UnitName("player")) or "?"
+  local parts = { who, fmt("%.1f ilvl", GS.avg or 0) }
+  local reset = ResetText()
+  if reset then parts[#parts + 1] = reset end
+  self.frame.sub:SetText(table.concat(parts, " \194\183 "))
+
+  -- tabs
+  local tab = db.uiTab
+  for _, b in ipairs(self.tabButtons) do b:SetSelected(b.key == tab) end
+  local view = (tab == "plan" and self.view == "all") and "all" or tab
+  self:SetBars(view)
+
+  -- time chips
+  local known = false
+  for _, b in ipairs(self.chips) do
+    local on = db.budget == b.mins
+    if on then known = true end
+    b:SetSelected(on)
+  end
+  self.customChip:SetSelected(not known)
+  self.customChip:SetText(known and "Custom" or MinsText(db.budget))
+  for _, b in ipairs(self.sortButtons) do b:SetSelected(b.key == db.sort) end
+
+  -- settings popover state
   self.minimapCheck:SetChecked(not db.minimap.hide)
+  self.soloCheck:SetChecked(db.soloOnly)
   self.hiddenCheck:SetChecked(db.showHidden)
-  if self.logCheck then
-    self.logCheck:SetChecked(ns.Tracker and ns.Tracker.IsLogging and ns.Tracker:IsLogging() or false)
-  end
+  self.logCheck:SetChecked(ns.Tracker and ns.Tracker.IsLogging and ns.Tracker:IsLogging() or false)
   do
-    local opts, valid = self:RoleOptions(), false
-    for _, o in ipairs(opts) do if o == db.dungeonRole then valid = true end end
-    self.roleButton:SetText(RoleText(valid and db.dungeonRole or "auto"))
-  end
-  for _, b in ipairs(self.sortButtons) do
-    if b.key == db.sort then b:LockHighlight() else b:UnlockHighlight() end
+    local valid = false
+    for _, o in ipairs(self:RoleOptions()) do if o == db.dungeonRole then valid = true end end
+    self.roleButton:SetText("Dungeon role: " .. RoleText(valid and db.dungeonRole or "auto"))
   end
 
-  for i, t in ipairs(tasks) do
-    local r = self:GetRow(i)
-    r.task = t
-    local star = (not t.hidden) and t.planned and (t.planned > 1 and fmt("|cffffd100★×%d|r ", t.planned) or "|cffffd100★|r ")
-      or (t.filler and "|cff66ffcc◆|r ") or ""
-    if t.hidden then
-      r.title:SetText("|cff808080" .. t.title .. "|r")
-      r.detail:SetText(t.reason or t.detail or "")
-      r.time:SetText("|cff808080" .. MinsText(t.mins) .. "|r")
-      r.gain:SetText("|cff808080—|r")
-      r.eff:SetText("|cff808080—|r")
-      r.bg:Hide()
-    elseif t.skipped then
-      r.title:SetText("|cff808080" .. t.title .. " (skipped)|r")
-      r.detail:SetText(t.detail or "")
-      r.time:SetText("|cff808080" .. MinsText(t.mins) .. "|r")
-      r.gain:SetText("|cff808080" .. (t.value > 0 and fmt("+%.2f", t.value) or "—") .. "|r")
-      r.eff:SetText("|cff808080" .. (t.value > 0 and fmt("%.2f", t.eff) or "—") .. "|r")
-      r.bg:Hide()
-    else
-      r.title:SetText(star .. (CAT_COLOR[t.cat] or "") .. t.title .. "|r")
-      r.detail:SetText(t.detail or "")
-      r.time:SetText(MinsText(t.mins))
-      r.gain:SetText(t.value > 0 and fmt("+%.2f", t.value) or "—")
-      r.eff:SetText(t.value > 0 and fmt("%.2f", t.eff) or "—")
-      if t.planned then r.bg:Show() else r.bg:Hide() end
-    end
-    r:Show()
-  end
-  for i = #tasks + 1, #self.rows do self.rows[i]:Hide(); self.rows[i].task = nil end
-  self.child:SetHeight(math.max(10, #tasks * ROW_H))
+  -- reset why box when the current task changes
+  local cur = order[1] and order[1].task
+  local curId = cur and cur.id
+  if self.whyFor ~= curId then self.whyFor, self.whyOpen = curId, false end
 
-  local keyText = GS.keys.found
-    and fmt("Keys: %d (+%d shards, %d shard room)", GS.keys.keys, GS.keys.shards, GS.keys.shardRoom)
-    or "Keys: currency not found (open your currency tab once)"
-  local extra = (leftover or 0) >= 5 and fmt("  |cff66ffcc◆ %s spare: crest filler|r", MinsText(leftover)) or ""
-  self.frame.footer:SetText(fmt("|cffffd100★ Plan:|r %s for +%.2f avg ilvl%s    %s    |cff808080%s|r",
-    MinsText(planMins), planGain, extra, keyText, D.season))
+  -- layout
+  for _, p in pairs(self.pools) do p.n = 0 end
+  self.now:Hide()
+  self.emptyUndo:Hide()
+  self.y = 0
+  if view == "plan" then self:LayoutPlan(d)
+  elseif view == "all" then self:LayoutAll(d)
+  elseif view == "vault" then self:LayoutVault(d)
+  elseif view == "gear" then self:LayoutGear(d)
+  else self:LayoutWeek(d) end
+  for _, p in pairs(self.pools) do HideUnused(p) end
+  self.child:SetHeight(max(10, self.y))
+  if self.area.Update then self.area.Update() end
+
+  -- footer
+  local foot
+  if view == "plan" or view == "all" then
+    foot = fmt("Plan: %s \194\183 +%.2f avg ilvl", MinsText(d.mins), d.gain)
+    if d.leftover >= 5 and #order > 0 then foot = foot .. fmt(" \194\183 %s spare", MinsText(d.leftover)) end
+  elseif view == "vault" then
+    foot = "Locked slots show what unlocks them. Click a tip to add it to today's plan."
+  elseif view == "gear" then
+    foot = "Right-click a task to skip or restore it."
+  else
+    foot = (D and D.season) and tostring(D.season) or "Right-click a task to skip or restore it."
+  end
+  self.frame.footer:SetText(foot)
 
   if ns.PlanTracker and ns.PlanTracker.Refresh then ns.PlanTracker:Refresh() end
 end
@@ -439,7 +1197,7 @@ SlashCmdList.GEARSCOUT = function(msg)
     return
   elseif cmd == "trackerreset" then
     if ns.PlanTracker then ns.PlanTracker:Reset() end
-    print("|cffffd100GearScout:|r plan tracker reset (scale 1, centered)")
+    print("|cffffd100GearScout:|r plan tracker reset (scale 1, default position)")
     return
   elseif cmd == "minimap" then
     UI:EnsureDefaults()
