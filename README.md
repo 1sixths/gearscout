@@ -1,4 +1,4 @@
-# GearScout by Sixths (v0.5.0) — weekly ilvl planner for WoW Midnight
+# GearScout by Sixths (v0.5.1) — weekly ilvl planner for WoW Midnight
 
 Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Manual: copy the `GearScout` folder into `World of Warcraft/_retail_/Interface/AddOns/`, then type `/gsc`.
 

@@ -207,25 +207,41 @@ function GS:AddTierTasks(tasks)
   local names = {}
   for _, inv in ipairs(st.missing) do names[#names + 1] = SN[inv] or tostring(inv) end
   if #st.missing == 0 or st.perPiece <= 0 then return end
-  -- Catalyst: turn a non-set piece you already wear into tier.
+  -- Catalyst: convert only enough pieces to reach 4, choosing your highest item-level pieces
+  -- (the Catalyst keeps item level, so the best pieces make the strongest set; the lowest stays
+  -- non-tier since it's the likeliest to be replaced by a drop).
   local cat = T.catalyst or {}
   local id = cat.currencyID or (cat.currencyName and self:CurrencyID(cat.currencyName))
   local info = id and C_CurrencyInfo.GetCurrencyInfo(id)
   local charges = info and info.quantity or 0
-  if charges > 0 then
-    local steps = {}
+  local need = max(0, 4 - st.have)
+  if charges > 0 and need > 0 then
+    local cand = {}
     for _, inv in ipairs(st.missing) do
-      if (st.slotIlvl[inv] or 0) >= (cat.minIlvl or 279) then
+      if (st.slotIlvl[inv] or 0) >= (cat.minIlvl or 279) then cand[#cand + 1] = inv end
+    end
+    table.sort(cand, function(a, b) return (st.slotIlvl[a] or 0) > (st.slotIlvl[b] or 0) end)
+    local k = min(need, charges, #cand)
+    if k > 0 then
+      local bonus = T.setBonusIlvlEquiv or { [2] = 4, [4] = 10 }
+      local function At(n) return n >= 4 and (bonus[4] or 0) or (n >= 2 and (bonus[2] or 0) or 0) end
+      local steps = {}
+      for i = 1, k do
+        local inv = cand[i]
         steps[#steps + 1] = fmt("%s (%d) -> tier", SN[inv] or inv, st.slotIlvl[inv])
       end
-    end
-    if #steps > 0 then
+      local leave = {}
+      for i = k + 1, #cand do leave[#leave + 1] = fmt("%s (%d)", SN[cand[i]] or cand[i], st.slotIlvl[cand[i]]) end
+      if #leave > 0 then steps[#steps + 1] = "Leave as is: " .. table.concat(leave, ", ") end
+      local after = st.have + k
       tasks[#tasks + 1] = Eff({
         id = "tier_catalyst", cat = "vault", solo = true, mins = 3, steps = steps,
-        title = fmt("Catalyst: make tier (%d charge%s)", charges, charges == 1 and "" or "s"),
-        value = ToAvg(0) + st.perPiece * min(charges, #steps),
-        detail = fmt("You have %d/4 tier. Convert %s at the Catalyst in Silvermoon.", st.have, steps[1]),
-        notes = { "Set bonus value is a setting-style estimate (" .. st.perPiece .. " avg ilvl per piece toward the next bonus)." },
+        title = fmt("Catalyst: make %d tier piece%s (%d/4 -> %d/4)", k, k == 1 and "" or "s", st.have, min(after, 4)),
+        value = At(after) - At(st.have),
+        detail = fmt("Uses %d of your %d charges at the Catalyst in Silvermoon. Converts your highest item-level pieces.",
+          k, charges),
+        notes = { fmt("Set bonus counted as %d avg ilvl for 2-piece and %d for 4-piece (an estimate, no sim yet).",
+          bonus[2] or 0, bonus[4] or 0) },
       })
     end
   end
@@ -416,6 +432,7 @@ end
 -- World quest list changes as reward data loads.
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("QUEST_LOG_UPDATE")
+ev:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 local pend
 ev:SetScript("OnEvent", function()
   if pend then return end

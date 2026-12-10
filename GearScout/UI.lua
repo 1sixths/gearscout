@@ -20,12 +20,21 @@ local TABS = {
 }
 local TAB_OK = { plan = true, vault = true, gear = true, week = true }
 
-local TIME_CHIPS = {
-  { mins = 45,  label = "45 min" },
-  { mins = 60,  label = "1 hour" },
-  { mins = 120, label = "2 hours" },
-  { mins = 600, label = "Week" },
-}
+-- Time slider positions: 1..12 = 15..180 minutes, 13 = Week (no limit).
+local SLIDER_STEPS, WEEK_MINS = 13, 100000
+local function SliderToMins(v) return (v >= SLIDER_STEPS) and WEEK_MINS or v * 15 end
+local function MinsToSlider(m)
+  m = m or 60
+  if m > 180 then return SLIDER_STEPS end
+  return math.max(1, math.min(12, math.floor(m / 15 + 0.5)))
+end
+local function SliderText(v)
+  if v >= SLIDER_STEPS then return "Week (no limit)" end
+  local m = v * 15
+  if m < 60 then return m .. " min" end
+  if m % 60 == 0 then return (m / 60) .. (m == 60 and " hour" or " hours") end
+  return string.format("%dh %02dm", math.floor(m / 60), m % 60)
+end
 
 local SORT_BUTTONS = {
   { key = "recommended", label = "Recommended" },
@@ -459,7 +468,11 @@ local function FillGroup(g, row)
   else
     b.taskId = nil
     b:SetSelected(false)
-    b:SetText("Nothing here would improve your gear right now.")
+    if GS.db.soloOnly and row.key ~= "world" then
+      b:SetText("Group content is hidden (Solo content only is on).")
+    else
+      b:SetText("Nothing here would improve your gear right now.")
+    end
     b:SetDisabledLook(true)
   end
 end
@@ -581,49 +594,62 @@ function UI:CreateBars()
   plan:SetSize(CW, 44)
   plan:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -98)
   self.planBar = plan
-  self.chips = {}
-  local gap, n = 8, 5
-  local cw = floor((CW - gap * (n - 1)) / n)
-  for i, c in ipairs(TIME_CHIPS) do
-    local b = S.Button(plan, c.label, "chip", function()
-      GS.db.budget = c.mins
-      UI:Refresh()
-    end)
-    b:SetSize(cw, 32)
-    b:SetPoint("TOPLEFT", plan, "TOPLEFT", (i - 1) * (cw + gap), -6)
-    b.mins = c.mins
-    self.chips[i] = b
-  end
-  local custom = S.Button(plan, "Custom", "chip", function() UI:OpenCustom() end)
-  custom:SetSize(cw, 32)
-  custom:SetPoint("TOPLEFT", plan, "TOPLEFT", 4 * (cw + gap), -6)
-  self.customChip = custom
+  -- Time slider: 15-minute steps up to 3 hours, then "Week (no limit)".
+  local lbl = S.Label(plan, "s13", C.text)
+  lbl:SetPoint("LEFT", plan, "LEFT", 0, -2)
+  lbl:SetText("Time today")
+  local val = S.Label(plan, "b14", C.gold)
+  val:SetPoint("RIGHT", plan, "RIGHT", 0, -2)
+  val:SetWidth(110)
+  val:SetJustifyH("RIGHT")
+  self.sliderValue = val
 
-  local eb = CreateFrame("EditBox", nil, plan)
-  eb:SetSize(cw, 32)
-  eb:SetPoint("TOPLEFT", plan, "TOPLEFT", 4 * (cw + gap), -6)
-  S.Skin(eb, C.ghost, 8, C.goldBorder)
-  eb:SetFontObject(F.s13)
-  eb:SetJustifyH("CENTER")
-  eb:SetTextInsets(8, 8, 0, 0)
-  eb:SetAutoFocus(false)
-  eb:SetNumeric(true)
-  eb:SetMaxLetters(4)
-  eb:Hide()
-  local function closeCustom()
-    eb:Hide()
-    custom:Show()
+  local sl = CreateFrame("Slider", nil, plan)
+  sl:SetOrientation("HORIZONTAL")
+  sl:SetHeight(24)
+  sl:SetPoint("LEFT", plan, "LEFT", 92, -2)
+  sl:SetPoint("RIGHT", plan, "RIGHT", -120, -2)
+  sl:SetMinMaxValues(1, SLIDER_STEPS)
+  sl:SetValueStep(1)
+  if sl.SetObeyStepOnDrag then sl:SetObeyStepOnDrag(true) end
+  local track = sl:CreateTexture(nil, "BACKGROUND")
+  track:SetHeight(6)
+  track:SetPoint("LEFT", sl, "LEFT", 0, 0)
+  track:SetPoint("RIGHT", sl, "RIGHT", 0, 0)
+  track:SetColorTexture(C.border[1], C.border[2], C.border[3], 1)
+  local fill = sl:CreateTexture(nil, "ARTWORK")
+  fill:SetHeight(6)
+  fill:SetPoint("LEFT", sl, "LEFT", 0, 0)
+  fill:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 0.6)
+  local thumb = sl:CreateTexture(nil, "OVERLAY")
+  thumb:SetSize(16, 16)
+  thumb:SetTexture("Interface\\AddOns\\GearScout\\Media\\Round8.tga")
+  thumb:SetVertexColor(C.gold[1], C.gold[2], C.gold[3], 1)
+  sl:SetThumbTexture(thumb)
+  sl:EnableMouseWheel(true)
+  local function paint(v)
+    local lo, hi = sl:GetMinMaxValues()
+    local w = sl:GetWidth() or 0
+    fill:SetWidth(math.max(1, w * (v - lo) / math.max(1, hi - lo)))
+    val:SetText(SliderText(v))
   end
-  eb:SetScript("OnEnterPressed", function(e)
-    local v = tonumber(e:GetText())
-    if v and v > 0 then GS.db.budget = max(5, min(2000, floor(v))) end
-    e:ClearFocus()
-    closeCustom()
-    UI:Refresh()
+  sl:SetScript("OnValueChanged", function(_, v, user)
+    v = floor(v + 0.5)
+    paint(v)
+    if user then
+      GS.db.budget = SliderToMins(v)
+      UI:RefreshSoon()
+    end
   end)
-  eb:SetScript("OnEscapePressed", function(e) e:ClearFocus(); closeCustom() end)
-  eb:SetScript("OnEditFocusLost", function() closeCustom() end)
-  self.customBox = eb
+  sl:SetScript("OnMouseWheel", function(_, d)
+    local v = floor(sl:GetValue() + 0.5) + (d > 0 and 1 or -1)
+    v = math.max(1, math.min(SLIDER_STEPS, v))
+    sl:SetValue(v)
+    GS.db.budget = SliderToMins(v)
+    UI:RefreshSoon()
+  end)
+  sl:SetScript("OnSizeChanged", function() paint(floor(sl:GetValue() + 0.5)) end)
+  self.slider, self.sliderPaint = sl, paint
 
   local all = CreateFrame("Frame", nil, f)
   all:SetSize(CW, 66)
@@ -660,14 +686,6 @@ function UI:CreateBars()
   local th = S.Label(all, "r11", C.muted)
   th:SetPoint("TOPLEFT", all, "TOPLEFT", 26, -42)
   th:SetText("Task")
-end
-
-function UI:OpenCustom()
-  self.customChip:Hide()
-  self.customBox:SetText(tostring(GS.db.budget or 60))
-  self.customBox:Show()
-  self.customBox:SetFocus()
-  if self.customBox.HighlightText then self.customBox:HighlightText() end
 end
 
 function UI:SetBars(view)
@@ -780,7 +798,7 @@ function UI:LayoutNow(cur)
   local steps = type(t.steps) == "table" and t.steps or nil
   if steps and #steps > 0 then
     local lines = {}
-    for i = 1, min(3, #steps) do lines[#lines + 1] = "- " .. steps[i] end
+    for i = 1, min(4, #steps) do lines[#lines + 1] = "- " .. steps[i] end
     n.steps:SetWidth(inner)
     n.steps:SetText(table.concat(lines, "\n"))
     MaxLines(n.steps, 6)
@@ -1052,11 +1070,24 @@ function UI:CreateSettings()
 
   local trk = S.Button(pop, "Open tracker", "ghost", function()
     if ns.PlanTracker and ns.PlanTracker.Toggle then ns.PlanTracker:Toggle() end
+    UI:UpdateTrackerButton()
   end)
   trk.autoPad = nil
   trk:SetSize(258, 32)
   trk:SetPoint("TOPLEFT", pop, "TOPLEFT", 18, -240)
   self.trackerButton = trk
+end
+
+function UI:RefreshSoon()
+  if self.refreshPending then return end
+  self.refreshPending = true
+  C_Timer.After(0.15, function() UI.refreshPending = false; UI:Refresh() end)
+end
+
+function UI:UpdateTrackerButton()
+  if not self.trackerButton then return end
+  local shown = ns.PlanTracker and ns.PlanTracker.frame and ns.PlanTracker.frame:IsShown()
+  self.trackerButton:SetText(shown and "Hide tracker" or "Open tracker")
 end
 
 function UI:ToggleSettings()
@@ -1096,18 +1127,16 @@ function UI:Refresh()
   local view = (tab == "plan" and self.view == "all") and "all" or tab
   self:SetBars(view)
 
-  -- time chips
-  local known = false
-  for _, b in ipairs(self.chips) do
-    local on = db.budget == b.mins
-    if on then known = true end
-    b:SetSelected(on)
+  -- time slider
+  do
+    local v = MinsToSlider(db.budget)
+    if floor(self.slider:GetValue() + 0.5) ~= v then self.slider:SetValue(v) end
+    self.sliderPaint(v)
   end
-  self.customChip:SetSelected(not known)
-  self.customChip:SetText(known and "Custom" or MinsText(db.budget))
   for _, b in ipairs(self.sortButtons) do b:SetSelected(b.key == db.sort) end
 
   -- settings popover state
+  self:UpdateTrackerButton()
   self.minimapCheck:SetChecked(not db.minimap.hide)
   self.soloCheck:SetChecked(db.soloOnly)
   self.hiddenCheck:SetChecked(db.showHidden)
