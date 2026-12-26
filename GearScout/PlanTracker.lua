@@ -415,6 +415,36 @@ function PT:Block(i)
     l:SetJustifyH("LEFT")
     b.lines[k] = l
   end
+  -- waypoint pin (current task only)
+  if i == 1 then
+    local w = CreateFrame("Button", nil, b)
+    w:SetSize(18, 18)
+    w:SetPoint("TOPRIGHT", b, "TOPRIGHT", 0, 0)
+    local atlas = "Waypoint-MapPin-Untracked"
+    if C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas) then
+      w.icon = w:CreateTexture(nil, "ARTWORK")
+      w.icon:SetAllPoints(w)
+      w.icon:SetAtlas(atlas)
+    else
+      w:SetWidth(34)
+      w.text = w:CreateFontString(nil, "OVERLAY")
+      w.text:SetFontObject(FT.small)
+      S.Color(w.text, C.gold)
+      w.text:SetPoint("CENTER")
+      w.text:SetText("Map")
+      S.Skin(w, C.bg, 4, C.border)
+    end
+    w:SetScript("OnClick", function() if b.task and GS.SetWaypoint then GS:SetWaypoint(b.task) end end)
+    w:SetScript("OnEnter", function(btn)
+      GameTooltip:SetOwner(btn, "ANCHOR_LEFT")
+      GameTooltip:AddLine("Set a waypoint", 1, 1, 1)
+      local way = b.task and GS.WayFor and GS:WayFor(b.task)
+      if way and way.title then GameTooltip:AddLine(way.title, 0.8, 0.8, 0.8, true) end
+      GameTooltip:Show()
+    end)
+    w:SetScript("OnLeave", GameTooltip_Hide)
+    b.way = w
+  end
   f.blocks[i] = b
   return b
 end
@@ -432,7 +462,13 @@ function PT:FillBlock(b, e, current, y, inner)
   suffix = suffix .. "|r"
   b.title:SetFontObject(current and FT.cur or FT.task)
   S.Color(b.title, current and C.gold or C.objTask)
-  b.title:SetWidth(inner)
+  local pin = false
+  if b.way then
+    local ok, way = pcall(function() return GS.WayFor and GS:WayFor(t) end)
+    pin = current and ok and way and true or false
+    b.way:SetShown(pin)
+  end
+  b.title:SetWidth(inner - (pin and ((b.way:GetWidth() or 18) + 6) or 0))
   b.title:SetWordWrap(true)
   MaxLines(b.title, 2)
   b.title:SetText((current and (S.glyph.arrow .. " ") or "") .. (t.title or "?") .. suffix)
@@ -503,7 +539,8 @@ function PT:Refresh(now)
   if type(H) ~= "number" or H < MIN_H then H = MIN_H end
   local inner = W - PAD * 2
 
-  f.meta:SetText(fmt("%s \194\183 +%.1f", MinsText(GS.db.budget or 60), gain))
+  local budget = GS.db.budget or 60
+  f.meta:SetText(fmt("%s \194\183 +%.1f", budget >= 10080 and "This week" or MinsText(budget), gain))
 
   for _, b in ipairs(f.blocks) do b:Hide() end
   f.empty:Hide()

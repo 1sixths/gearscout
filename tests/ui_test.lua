@@ -342,6 +342,13 @@ ok(T.current.task.id == "vault_dungeon_m6", "tracker current: " .. T.current.tas
 local b1 = T.frame.blocks[1]
 ok(b1._shown and b1.current and b1.title._text:find("Vault Dungeons") and b1.title._text:find("40 min"), "current block title: " .. b1.title._text)
 ok(b1.lines[1]._shown and b1.lines[1]._text:find("^%- slot 1"), "current block detail line")
+ok(b1.way and not b1.way._shown, "no pin without a location")
+GS.WayFor = function(_, x) return x and { map = 1, x = 0.1, y = 0.2, title = "Spot" } end
+local wayTo; GS.SetWaypoint = function(_, x) wayTo = x.id end
+T:Refresh(true); ok(b1.way._shown, "pin shown for a task with a location")
+click(b1.way); ok(wayTo == T.current.task.id, "pin sets a waypoint to the current task")
+ok(not T.frame.blocks[2].way, "only the current task has a pin")
+do local b = GS.db.budget; GS.db.budget = 100000; T:Refresh(true); ok(T.frame.meta._text:find("^This week"), "all-week budget label"); GS.db.budget = b; T:Refresh(true) end
 ok(T.frame.meta._text:find("45 min") and T.frame.meta._text:find("%+"), "header meta: " .. T.frame.meta._text)
 local shownNext = 0
 for i = 2, #T.frame.blocks do if T.frame.blocks[i]._shown then shownNext = shownNext + 1 end end

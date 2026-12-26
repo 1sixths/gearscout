@@ -149,9 +149,50 @@ ns.Data.tier = {
   },
   omni = { boss = "Ula'tek", item = "Slumbering Coil Curio", note = "Any slot; hand in to Kirana in Silvermoon. Unique; ilvl follows difficulty killed on." },
   catalyst = { currencyName = "Venomblight Manaflux", currencyID = 3465,
+    unboundID = 62871, -- "Midnight Season 2: Catalyst Unbound" (wowhead, warcraft.wiki.gg)
     note = "Accumulates 1 per two weeks (max 8); more drops (M+, Tidebound Grotto/Venomous Abyss bosses, Bountiful Delves, rated PvP) after the Catalyst Unbound feat." },
-  setItemSetIDs = nil,
+  -- Season 2 class set names (Tier 36). No source lists the numeric set IDs, so sets are matched by name
+  -- on English clients. Season 1 sets (Tier 35) and any other set don't count.
+  setNames = {
+    "Baleful Grave-Knight's Crucible", "Abyssal Doomhound's Pursuit", "Bark of the Enigmatic Dreamwatcher",
+    "Echo of Calamity", "Skulking Viper's Ambush", "Primal Leywarden's Attire", "Guile of the Monkey King",
+    "Radiance of the Consecrated Flame", "Cosmic Penitent's Raiment", "Chosen Bloodslayer's Hexweave",
+    "Ophidian Oracle's Prophecy", "Damned Necrolyte's Shattered Restraints", "Jade Warlord's Dominion",
+  },
   source = "https://warcraft.wiki.gg/wiki/The_Venomous_Abyss",
+}
+
+-- Outdoor maps to search for world quests and delves wherever you are: Silvermoon, Eversong Woods, Zul'Aman,
+-- Harandar, Voidstorm, Coiled Isle. Searching only from your own zone loses the others.
+-- https://www.icy-veins.com/wow/midnight-skyriding-glyphs
+ns.Data.worldQuestMaps = { 2393, 2395, 2437, 2413, 2405, 2512 }
+
+-- Task id (or prefix ending in "_") -> { map, x, y, name }. Only places with a source; tasks without one get
+-- no waypoint button. Silvermoon: https://www.wowhead.com/guide/midnight/silvermoon-city-hub-zones-maps-locations-rewards
+-- Events: https://www.wowhead.com/guide/midnight/world-and-zone-events-locations-rewards
+-- Not found: Lady Liadrin, Warleader Abdumati. Abundance moves between zones.
+ns.Data.waypoints = {
+  spend_crests     = { 2393, 48.3, 61.7, "Cuzolth (item upgrades)" },
+  trade_           = { 2393, 48.3, 61.7, "Vaskarn (crest trades)" },
+  tier_catalyst    = { 2393, 40.2, 64.8, "Catalyst" },
+  vault_loot       = { 2393, 50.2, 66.2, "Great Vault" },
+  prey             = { 2393, 55.0, 63.4, "Astalor Bloodsworn (Prey)" },
+  agmera_buy       = { 2393, 42.2, 58.7, "Agmera" },
+  info_talebound   = { 2393, 49.4, 65.5, "Traveling Raven" },
+  catchup_1        = { 2393, 48.1, 49.2, "Maren Silverwing" },
+  labyrinth        = { 2395, 63.0, 72.3, "Labyrinth of Kindo'jan" }, -- altgearer.com
+  labyrinth_myth   = { 2395, 63.0, 72.3, "Wah'du, Labyrinth of Kindo'jan" },
+  aztarec          = { 2512, 51.2, 30.7, "Venomfall Deeps" },
+  event_soiree     = { 2395, 43.3, 47.5, "Saltheril's Haven" },
+  event_stormarion = { 2405, 26.4, 67.6, "Stormarion Assault" },
+  event_haranir    = { 2413, 54.2, 53.0, "Legends of the Haranir" },
+  renown_1         = { 2512, 58.8, 46.0, "Jan'sari the Watchful" },
+  renown_3         = { 2395, 43.3, 47.5, "Saltheril's Haven" },
+  renown_4         = { 2413, 54.2, 53.0, "Legends of the Haranir" },
+  renown_5         = { 2405, 26.4, 67.6, "Stormarion Assault" },
+  raid_normal      = { 2509, 47.2, 21.7, "The Venomous Abyss" },
+  raid_heroic      = { 2509, 47.2, 21.7, "The Venomous Abyss" },
+  raid_mythic      = { 2509, 47.2, 21.7, "The Venomous Abyss" },
 }
 
 -- Renown gear: Champion bracers from the new faction; the four older items are Veteran in Season 2

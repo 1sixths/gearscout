@@ -1,4 +1,4 @@
-# GearScout by Sixths (v0.6.7) — weekly ilvl planner for WoW Midnight
+# GearScout by Sixths (v0.6.8) — weekly ilvl planner for WoW Midnight
 
 Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Manual: copy the `GearScout` folder into `World of Warcraft/_retail_/Interface/AddOns/`, then type `/gsc`.
 
@@ -10,6 +10,13 @@ Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Ma
 - Sorts: Recommended (vault goals first, then best per hour), Time, Biggest upgrade, Upgrade/hour.
 - "Minutes I have today" + **Plan it** stars (★) the best set of tasks that fits your time.
 - Bountiful Delves fold in getting a Coffer Key first when you don't have one, using the fastest shard source.
+
+## New in v0.6.8
+- Waypoint pin next to the current task on the tracker, and "Set waypoint" in the right-click menu. Uses TomTom, or the game's own map pin without it. Covers world quests, Silvermoon vendors, Prey hunts, Bountiful Delves, event and Delve entrances.
+- The active task stays put until it's done, skipped, replaced with "Do this now" or no longer an upgrade. World quests are found from any zone, so flying to Voidstorm no longer loses them.
+- Tier counts only this season's class set, not old tier or other sets.
+- Catalyst waits until it can complete a set bonus: two Hero or Myth pieces, or all four at once with weaker ones.
+- The tracker says "This week" for the all-week time setting.
 
 ## New in v0.6.7
 - Agmera's Champion boxes: tells you to buy one when you have 750 Voidlight Marl, or suggests random Nightmare hunts to farm it. Ranks high when many slots are below 292 and fades as they fill.

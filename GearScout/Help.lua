@@ -53,6 +53,9 @@ function UI:TaskMenu(owner, t)
   local restorable = t.skipped or t.never
   local items = {}
   if not t.hidden then items[#items + 1] = { "Do this now", function() DoNow(t) end } end
+  if GS.WayFor and GS.SetWaypoint and GS:WayFor(t) then
+    items[#items + 1] = { "Set waypoint", function() GS:SetWaypoint(t) end }
+  end
   if restorable then
     items[#items + 1] = { "Restore", function() Restore(t) end }
   elseif not t.hidden then

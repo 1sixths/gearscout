@@ -147,6 +147,108 @@ earned[64424] = "alt"; earned[64425] = "alt"; ok(not find("info_talebound"), "no
 reset(); local ts = GS:BuildTasks(); GS:Plan(ts, 600)
 for _, x in ipairs(ts) do if x.id == "info_talebound" then ok(not x.planned, "never planned") end end
 
+-- tier: only this season's sets count
+local setOf, tomtom, printed, pinned = {}, nil, {}, nil
+function C_Item.GetItemInfo(l)
+  local s = tonumber((l:match("item:(%d+)")))
+  return "I", l, 4, gear[s], 80, "", "", 1, "", 1, 0, 4, 1, 1, 10, setOf[s]
+end
+local setNames = { [2001] = "Primal Leywarden\226\128\153s Attire", [1500] = "Voidbreaker's Accordance", [1600] = "Some Crafted Set" }
+function C_Item.GetItemSetInfo(id) return setNames[id] end
+ok(GS:IsSeasonTier(2001) and not GS:IsSeasonTier(1500) and not GS:IsSeasonTier(1600), "only this season's sets are tier")
+for _, n in ipairs(D.tier.setNames) do setNames[1] = n; ok(GS:IsSeasonTier(1), n) end
+ok(#D.tier.setNames == 13, "a set for every class")
+local MANA, UNBOUND = 3465, D.tier.catalyst.unboundID
+reset(); setOf[1] = 1500; gear[7] = 292; tracks[7] = "Champion 1/6"; cur[MANA] = 1
+ok(GS:TierState().have == 0, "old set piece is not counted")
+ok(not find("tier_catalyst"), "one piece from 0/4 is not suggested")
+t = find("tier_catalyst_wait"); ok(t and t.title:find("0/4") and t.detail:find("1 charge "), "wait note: " .. tostring(t and t.detail))
+setOf[1] = 2001; ok(GS:TierState().have == 1, "this season's tier is counted")
+setOf[1] = nil
+local function allTracks(tr) for _, s in ipairs({ 1, 3, 5, 7, 10 }) do tracks[s] = tr end end
+allTracks("Champion 1/6"); cur[MANA] = 3
+ok(not find("tier_catalyst"), "3 charges, Champion pieces: wait for 4")
+cur[MANA] = 5; t = find("tier_catalyst"); ok(t and t.title:find("make 4 tier pieces %(0/4 %-> 4/4%)"), "4 ready: do all four")
+cur[MANA] = 3; tracks[1] = "Hero 1/6"; ok(not find("tier_catalyst"), "one Hero + one Champion still waits")
+tracks[3] = "Hero 1/6"; t = find("tier_catalyst"); ok(t and t.title:find("make 2 tier pieces %(0/4 %-> 2/4%)"), "two Hero pieces: 2-set, third charge kept")
+allTracks("Champion 1/6"); earned[UNBOUND] = "me"; t = find("tier_catalyst"); ok(t and t.title:find("make 2 "), "feat earned: weaker 2-set is fine")
+earned[UNBOUND] = nil; setOf[1] = 2001; setOf[3] = 2001; cur[MANA] = 2
+t = find("tier_catalyst"); ok(t and t.title:find("make 2 tier pieces %(2/4 %-> 4/4%)"), "finishing the 4-set with weaker pieces")
+cur[MANA] = 1; ok(not find("tier_catalyst"), "2/4 -> 3/4 is not suggested")
+setOf[1], setOf[3] = nil, nil
+
+-- active task: Silvermoon -> Voidstorm
+reset()
+local here, voidQuests, wqDone, clock = 2393, true, false, 1000
+function time() return clock end
+C_Map = { GetBestMapForUnit = function() return here end,
+  GetMapInfo = function(id)
+    if id == 2537 then return { mapType = 2, name = "Quel'Thalas" } end
+    if id == 2405 then return { mapType = 3, parentMapID = 1, name = "Voidstorm" } end -- no continent above it
+    if id == 1 then return { mapType = 0, name = "Cosmic" } end
+    return { mapType = 3, parentMapID = 2537, name = "Zone" .. id }
+  end,
+  GetMapChildrenInfo = function(id) return id == 2537 and { { mapID = 2395, name = "Eversong" }, { mapID = 2405, name = "Voidstorm" } } or {} end }
+C_TaskQuest = { GetQuestsOnMap = function(m) return m == 2405 and voidQuests and { { questID = 7, mapID = 2405, x = 0.1, y = 0.2 } } or {} end,
+  GetQuestInfoByQuestID = function() return "Void Things" end, GetQuestLocation = function() return 0.41, 0.52 end,
+  GetQuestTimeLeftSeconds = function() return 3600 end }
+C_QuestLog.IsWorldQuest = function() return true end
+C_QuestLog.IsQuestFlaggedCompleted = function(q) return q == 7 and wqDone end
+function HaveQuestRewardData() return true end
+function GetNumQuestLogRewards() return 1 end
+function GetQuestLogItemLink() return "|Hitem:7|h[Void Legs]|h" end
+C_Item.GetItemInfoInstant = function(l) if l:find("Void Legs") then return 1, nil, nil, "INVTYPE_LEGS", nil, 4, 1 end return 1, nil, nil, "INVTYPE_WEAPON", nil, 2, 1 end
+local oldD = C_Item.GetDetailedItemLevelInfo
+C_Item.GetDetailedItemLevelInfo = function(l) if l:find("Void Legs") then return 330 end return oldD(l) end
+local logs = {}
+ns.Tracker = { log = {}, IsLogging = function() return true end, AddLog = function(_, k, s) logs[#logs + 1] = k .. "|" .. s end }
+GS.seasonLogged = true
+local function active() local ts = GS:BuildTasks(); GS:Plan(ts, 600); return GS.planOrder[1] and GS.planOrder[1].task.id end
+cur[MARL] = 0; gear[7] = 285
+GS.db.pinned = "wq_7"; ok(active() == "wq_7", "world quest is active in Silvermoon")
+GS.db.pinned = nil
+allSlots(280); gear[7] = 326; cur[MARL] = 5000 -- now Agmera's boxes are the better deal
+here = 2405
+ok(active() == "wq_7", "still active after flying to Voidstorm, even with a better task: " .. tostring(active()))
+voidQuests = false; clock = clock + 60
+ok(active() == "wq_7", "held while the game briefly stops listing it")
+GS.db.pinned = "agmera_buy"; ok(active() == "agmera_buy", "Do this now replaces it")
+GS.db.pinned = "wq_7"; active(); GS.db.pinned = nil
+wqDone = true; ok(active() ~= "wq_7", "moves on when completed")
+ok(logs[#logs]:find("^task|World quest: Void Things.* %-> .*no longer offered.*map 2405"), "change logged with zone and reason: " .. tostring(logs[#logs]))
+wqDone, voidQuests = false, true; GS.db.activeByChar = {}; GS.db.pinned = "wq_7"; active(); GS.db.pinned = nil
+GS:TaskSkip("wq_7", "now"); ok(active() ~= "wq_7", "skipping moves on"); GS:TaskUnskip("wq_7")
+
+-- just after a /reload, before quest data has arrived
+GS.db.activeByChar["Tester-Realm"] = { id = "wq_99", title = "Loading quest", t = clock }; GS.planStart = nil
+active(); ok(GS.db.activeByChar["Tester-Realm"].id == "wq_99", "record kept during the login grace period")
+clock = clock + 30; active(); ok(GS.db.activeByChar["Tester-Realm"].id ~= "wq_99", "replaced once the grace period is over")
+
+-- waypoints
+for id, p in pairs(D.waypoints) do ok(p[2] > 0 and p[2] < 100 and p[3] > 0 and p[3] < 100 and type(p[4]) == "string", "waypoint " .. id) end
+local w = GS:WayFor(find("wq_7")); ok(w and w.map == 2405 and near(w.x, 0.41) and near(w.y, 0.52), "world quest location")
+w = GS:WayFor({ id = "spend_crests" }); ok(w and near(w.x, 0.483) and w.title:find("Cuzolth"), "upgrade vendor")
+ok(GS:WayFor({ id = "trade_hero" }).title:find("Vaskarn"), "prefix match")
+ok(not GS:WayFor({ id = "mplus", title = "Mythic+ 6" }) and not GS:WayFor({ id = "raid_lfr" }), "no waypoint for queued content")
+ok(GS:WayFor({ id = "prey_nightmare" }).title:find("Astalor") and GS:WayFor({ id = "vault_world_x", title = "Vault World: 2x Prey (Hard)" }).title:find("Astalor"), "hunts start at Astalor")
+C_TaskQuest.GetQuestInfoByQuestID = function() return "Prey: Snake" end; GS:BuildTasks()
+ok(GS:WayFor({ id = "prey_nightmare" }).title == "Prey: Snake", "with a hunt active: its world quest")
+C_TaskQuest.GetQuestInfoByQuestID = function() return "Void Things" end; GS:BuildTasks()
+C_AreaPoiInfo = { GetDelvesForMap = function(m) return m == 2395 and { 1, 2 } or {} end,
+  GetAreaPOIInfo = function(_, p) return { name = "Delve" .. p, atlasName = p == 2 and "delves-bountiful" or "delves-regular", position = { GetXY = function() return 0.3, 0.4 end } } end }
+ok(GS:WayFor({ id = "delve" }).title == "Delve2", "bountiful delve from the map")
+local realPrint = print
+local added, removed = {}, {}
+TomTom = { AddWaypoint = function(_, m, x, y, o) added[#added + 1] = { m, x, y, o.title }; return "uid" .. #added end, RemoveWaypoint = function(_, u) removed[#removed + 1] = u end }
+print = function(s) printed[#printed + 1] = s end
+GS:SetWaypoint({ id = "spend_crests" }); GS:SetWaypoint({ id = "agmera_buy" })
+ok(#added == 2 and #removed == 1 and removed[1] == "uid1" and added[2][4] == "GearScout: Agmera", "TomTom: old GearScout waypoint replaced")
+TomTom = nil; UiMapPoint = { CreateFromCoordinates = function(m, x, y) return { m, x, y } end }
+C_Map.SetUserWaypoint = function(p) pinned = p end
+ok(GS:SetWaypoint({ id = "agmera_buy" }) == "map pin" and pinned[1] == 2393, "without TomTom: the game's map pin")
+ok(GS:SetWaypoint({ id = "mplus" }) == nil and printed[#printed]:find("couldn't"), "says so when there's no spot")
+print = realPrint; ns.Tracker = nil
+
 -- help exists for every new task
 for _, id in ipairs({ "agmera_", "aztarec", "info_talebound", "labyrinth_myth" }) do ok(ns.HelpData.tasks[id], "help for " .. id) end
 

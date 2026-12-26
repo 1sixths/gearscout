@@ -121,32 +121,65 @@ function GS:WorldQuestMaps()
   return maps
 end
 
+-- World quests seen this session: { [questID] = { link, title, zone, mapID, x, y, ends } }. A quest that
+-- briefly drops out of the game's lists (zone change, reward data still loading) is kept until it's
+-- completed or its time runs out.
+local wqSeen = {}
+local WQ_HOLD = 600 -- seconds to hold a quest whose end time is unknown
+
+local function QuestSpot(q, qid, mapID)
+  local on = q.mapID or mapID
+  if C_TaskQuest.GetQuestLocation then
+    local ok, x, y = pcall(C_TaskQuest.GetQuestLocation, qid, on)
+    if ok and x and y and x > 0 then return on, x, y end
+  end
+  if q.x and q.y then return mapID, q.x, q.y end
+end
+
 function GS:AddWorldQuestTasks(tasks)
   if not C_TaskQuest or not C_QuestLog then return end
   local getQuests = C_TaskQuest.GetQuestsOnMap or C_TaskQuest.GetQuestsForPlayerByMapID
   if not getQuests then return end
+  local maps, ids = self:WorldQuestMaps(), {}
+  for id in pairs(maps) do ids[#ids + 1] = id end
+  table.sort(ids)
   local seen, found, waiting = {}, {}, false
-  for mapID, mapName in pairs(self:WorldQuestMaps()) do
+  self.preySpot = nil
+  local now = time()
+  for _, mapID in ipairs(ids) do
     local ok, list = pcall(getQuests, mapID)
-    for _, q in ipairs(ok and list or {}) do
+    for _, q in ipairs(ok and type(list) == "table" and list or {}) do
       local qid = q.questID or q.questId
       if qid and not seen[qid] and C_QuestLog.IsWorldQuest and C_QuestLog.IsWorldQuest(qid) then
         seen[qid] = true
+        local title = (C_TaskQuest.GetQuestInfoByQuestID and C_TaskQuest.GetQuestInfoByQuestID(qid))
+          or (C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(qid)) or ("Quest " .. qid)
+        local m, x, y = QuestSpot(q, qid, mapID)
+        if title:find("^Prey:") and m then self.preySpot = { map = m, x = x, y = y, title = title } end
         if HaveQuestRewardData and not HaveQuestRewardData(qid) then
           waiting = true
           if C_TaskQuest.RequestPreloadRewardData then C_TaskQuest.RequestPreloadRewardData(qid) end
         else
           for i = 1, (GetNumQuestLogRewards and GetNumQuestLogRewards(qid) or 0) do
             local link = GetQuestLogItemLink and GetQuestLogItemLink("reward", i, qid)
-            local g, slot, ilvl, isWeapon = self:ItemSlotGain(link)
-            if g and g > 0 then
-              local title = (C_TaskQuest.GetQuestInfoByQuestID and C_TaskQuest.GetQuestInfoByQuestID(qid))
-                or (C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(qid)) or ("Quest " .. qid)
-              found[#found + 1] = { qid = qid, title = title, zone = mapName, slot = slot, ilvl = ilvl, gain = g,
-                weapon = isWeapon, item = link:match("%[(.-)%]"), sim = self:SimNote(link) }
+            if link and self:ItemSlotGain(link) then
+              local left = C_TaskQuest.GetQuestTimeLeftSeconds and tonumber((C_TaskQuest.GetQuestTimeLeftSeconds(qid)))
+              wqSeen[qid] = { link = link, title = title, zone = maps[q.mapID] or maps[mapID], mapID = m, x = x, y = y,
+                ends = now + (left and left > 0 and left or WQ_HOLD) }
             end
           end
         end
+      end
+    end
+  end
+  for qid, w in pairs(wqSeen) do
+    if now >= w.ends or (C_QuestLog.IsQuestFlaggedCompleted and C_QuestLog.IsQuestFlaggedCompleted(qid)) then
+      wqSeen[qid] = nil
+    else
+      local g, slot, ilvl, isWeapon = self:ItemSlotGain(w.link)
+      if g and g > 0 then
+        found[#found + 1] = { qid = qid, title = w.title, zone = w.zone, slot = slot, ilvl = ilvl, gain = g,
+          weapon = isWeapon, item = w.link:match("%[(.-)%]"), sim = self:SimNote(w.link), spot = w }
       end
     end
   end
@@ -154,7 +187,7 @@ function GS:AddWorldQuestTasks(tasks)
     wqPending = true
     C_Timer.After(3, function() wqPending = false; if ns.UI and ns.UI.Refresh then ns.UI:Refresh() end end)
   end
-  table.sort(found, function(a, b) return a.gain > b.gain end)
+  table.sort(found, function(a, b) if a.gain ~= b.gain then return a.gain > b.gain end return a.qid < b.qid end)
   local wm, own = self:TimeOf("wq", D.worldQuestMins or 6)
   for i = 1, min(8, #found) do
     local f = found[i]
@@ -162,6 +195,7 @@ function GS:AddWorldQuestTasks(tasks)
       id = "wq_" .. f.qid, cat = "loot", solo = true, mins = wm, timingNote = own and "your avg" or nil,
       title = fmt("World quest: %s (%s %d)", f.title, f.slot or "?", f.ilvl or 0),
       value = ToAvg(f.gain),
+      way = f.spot.mapID and { map = f.spot.mapID, x = f.spot.x, y = f.spot.y, title = f.title } or nil,
       detail = fmt("%s. Rewards %s: +%d over your %s%s.%s", f.zone or "?", f.item or "an item", f.gain, f.slot or "slot",
         f.sim and (", " .. f.sim) or "", f.weapon and " Check the weapon type suits your spec." or ""),
     })
@@ -171,6 +205,31 @@ end
 ---------------------------------------------------------------------------
 -- Tier set
 ---------------------------------------------------------------------------
+local function Plain(s) return (s:lower():gsub("[^%a]", "")) end
+function GS:SetName(setID)
+  local f = (C_Item and C_Item.GetItemSetInfo) or GetItemSetInfo
+  local ok, name = pcall(f or function() end, setID)
+  return ok and type(name) == "string" and name ~= "" and name or nil
+end
+
+-- True when an item set is this season's class tier. Old tier and other sets also have a set ID, so
+-- having one is not enough.
+function GS:IsSeasonTier(setID)
+  setID = tonumber(setID)
+  if not setID or setID == 0 then return false end
+  local T = D.tier
+  if not T or not T.setNames then return true end -- no list for this season: accept any set
+  local loc = GetLocale and GetLocale() or "enUS"
+  if loc ~= "enUS" and loc ~= "enGB" then return true end -- names are English only
+  local name = self:SetName(setID)
+  if not name then return true end
+  if not self.tierNames then
+    self.tierNames = {}
+    for _, n in ipairs(T.setNames) do self.tierNames[Plain(n)] = true end
+  end
+  return self.tierNames[Plain(name)] or false
+end
+
 function GS:TierState()
   local T = D.tier
   if not T or not T.tokenSlots then return nil end
@@ -181,7 +240,7 @@ function GS:TierState()
     local ilvl = LinkIlvl(link) or 0
     local setID = link and select(16, C_Item.GetItemInfo(link))
     slotIlvl[inv] = ilvl
-    if setID and setID > 0 and ilvl >= floorIlvl then
+    if self:IsSeasonTier(setID) and ilvl >= floorIlvl then
       slotSet[inv] = setID
       sets[setID] = (sets[setID] or 0) + 1
     end
@@ -276,7 +335,30 @@ function GS:AddTierTasks(tasks)
     local kept = {}
     for _, inv in ipairs(cand) do if info[inv].keeps then kept[#kept + 1] = inv end end
     cand = kept
-    local k = min(need, charges, #cand)
+    -- Only convert when it completes a bonus. Without the Catalyst Unbound feat, charges are slow, so
+    -- weaker pieces wait until the whole 4-set is ready (finishing it earns the feat and faster charges).
+    local ready = min(charges, #cand)
+    local mine = false
+    if cat.unboundID and GetAchievementInfo then
+      local r = { pcall(GetAchievementInfo, cat.unboundID) }
+      mine = r[1] and r[14] and true or false
+    end
+    local k = 0
+    if ready >= need then
+      k = need
+    elseif st.have < 2 and ready >= 2 - st.have then
+      local good = true
+      for i = 1, 2 - st.have do if info[cand[i]].track < TRACK_RANK.Hero then good = false end end
+      if good or mine then k = 2 - st.have end
+    end
+    if k == 0 then
+      tasks[#tasks + 1] = { id = "tier_catalyst_wait", cat = "blocked", solo = true, mins = 1, value = 0, eff = 0,
+        title = fmt("Catalyst: wait, %d/4 tier", st.have),
+        detail = fmt("You have %d charge%s and %d piece%s worth converting; finishing the 4-set takes %d of each. %s",
+          charges, charges == 1 and "" or "s", #cand, #cand == 1 and "" or "s", need,
+          mine and "Converting fewer wouldn't complete a set bonus."
+            or "Two Hero or Myth pieces are worth converting early for the 2-set. Otherwise do all four at once: that also makes extra charges start dropping.") }
+    end
     if k > 0 then
       local bonus = T.setBonusIlvlEquiv or { [2] = 4, [4] = 10 }
       local function At(n) return n >= 4 and (bonus[4] or 0) or (n >= 2 and (bonus[2] or 0) or 0) end
@@ -290,6 +372,13 @@ function GS:AddTierTasks(tasks)
       for i = k + 1, #cand do leave[#leave + 1] = fmt("%s (%d)", SN[cand[i]] or cand[i], st.slotIlvl[cand[i]]) end
       if #leave > 0 then steps[#steps + 1] = "Leave as is: " .. table.concat(leave, ", ") end
       local after = st.have + k
+      local W = D.labyrinth and D.labyrinth.wahdu
+      if W and self:Ok(W.minIlvl) then
+        local n, seenF = self:FragmentsSeen(W)
+        if n >= W.perItem or (n > 0 and seenF < W.total) then
+          steps[#steps + 1] = fmt("Wait? You have %d of %d Wah'du fragments: his Myth item could replace one of these", min(n, W.perItem), W.perItem)
+        end
+      end
       tasks[#tasks + 1] = Eff({
         id = "tier_catalyst", cat = "vault", solo = true, mins = 3, steps = steps,
         title = fmt("Catalyst: make %d tier piece%s (%d/4 -> %d/4)", k, k == 1 and "" or "s", st.have, min(after, 4)),
@@ -616,9 +705,108 @@ function GS:LogSeason()
   for _, r in ipairs(D.renownGear or {}) do out[#out + 1] = r.faction .. "=" .. tostring((self:RenownLevel(r.faction))) end
   local w = self.db.wahduByChar and self.db.wahduByChar[self.CharKey()]
   if w then out[#out + 1] = fmt("fragments=%d seen=%d", w.last, w.seen) end
+  for _, inv in ipairs({ 1, 3, 5, 7, 10 }) do
+    local link = GetInventoryItemLink("player", inv)
+    local id = link and select(16, C_Item.GetItemInfo(link))
+    if id and id > 0 then
+      out[#out + 1] = fmt("set slot %d: %d %s %s", inv, id, tostring((self:SetName(id))), self:IsSeasonTier(id) and "tier" or "NOT this season's tier")
+    end
+  end
   local marl = D.agmera and C_CurrencyInfo.GetCurrencyInfo(D.agmera.currencyID)
   out[#out + 1] = "marl=" .. tostring(marl and marl.quantity)
   T:AddLog("season", table.concat(out, "; "))
+end
+
+---------------------------------------------------------------------------
+-- Waypoints
+---------------------------------------------------------------------------
+-- Nearest Bountiful Delve the map lists: your own zone first, then by distance, then any.
+function GS:BountifulSpot()
+  local P = C_AreaPoiInfo
+  if not (P and P.GetDelvesForMap and P.GetAreaPOIInfo) then return nil end
+  local here = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+  local function World(map, x, y)
+    if not (C_Map and C_Map.GetWorldPosFromMapPos and CreateVector2D) then return nil end
+    local ok, cont, pos = pcall(C_Map.GetWorldPosFromMapPos, map, CreateVector2D(x, y))
+    if ok and cont and pos and pos.GetXY then local wx, wy = pos:GetXY(); return cont, wx, wy end
+  end
+  local pc, px, py
+  local mine = here and C_Map.GetPlayerMapPosition and C_Map.GetPlayerMapPosition(here, "player")
+  if mine and mine.GetXY then pc, px, py = World(here, mine:GetXY()) end
+  local ids = {}
+  for id in pairs(self:WorldQuestMaps()) do ids[#ids + 1] = id end
+  table.sort(ids)
+  local best, bestScore
+  for _, map in ipairs(ids) do
+    local ok, list = pcall(P.GetDelvesForMap, map)
+    for _, poi in ipairs(ok and type(list) == "table" and list or {}) do
+      local ok2, i = pcall(P.GetAreaPOIInfo, map, poi)
+      if ok2 and i and i.position and i.position.GetXY and (i.atlasName or ""):find("bountiful") then
+        local x, y = i.position:GetXY()
+        local score = map == here and 1e9 or 2e9
+        local c, wx, wy = World(map, x, y)
+        if c and c == pc and wx and px then score = ((wx - px) ^ 2 + (wy - py) ^ 2) ^ 0.5 end
+        if not bestScore or score < bestScore then best, bestScore = { map = map, x = x, y = y, title = i.name }, score end
+      end
+    end
+  end
+  return best
+end
+
+-- Where a task happens: { map, x (0-1), y (0-1), title }, or nil when there's nowhere useful to point.
+function GS:WayFor(t)
+  if not t then return nil end
+  if t.way then return t.way end
+  local id, title = t.id or "", t.title or ""
+  local key
+  local isPrey = id:find("^prey_") or id == "agmera_farm" or (id:find("^vault_world") and title:find("Prey", 1, true))
+  if isPrey then
+    if self.preySpot then return self.preySpot end
+    key = "prey"
+  elseif id == "delve" or (id:find("^vault_world") and title:find("Bountiful", 1, true)) then
+    return self:BountifulSpot()
+  end
+  local W, best = D.waypoints or {}, nil
+  if key then best = W[key]
+  elseif W[id] then best = W[id]
+  else
+    local len = 0
+    for k, w in pairs(W) do if #k > len and k:sub(-1) == "_" and id:sub(1, #k) == k then best, len = w, #k end end
+  end
+  return best and { map = best[1], x = best[2] / 100, y = best[3] / 100, title = best[4] } or nil
+end
+
+-- Set it in TomTom, or with the game's own map pin and arrow. Only GearScout's previous TomTom waypoint is
+-- replaced. (The game itself allows a single map pin, so without TomTom that one is moved.)
+function GS:SetWaypoint(t)
+  local w = self:WayFor(t)
+  local how
+  if w then
+    local label = "GearScout: " .. (w.title or t.title or "task")
+    local TT = _G.TomTom
+    if TT and TT.AddWaypoint then
+      if self.wayUID and TT.RemoveWaypoint then pcall(TT.RemoveWaypoint, TT, self.wayUID) end
+      self.wayUID = nil
+      local ok, uid = pcall(TT.AddWaypoint, TT, w.map, w.x, w.y,
+        { title = label, from = "GearScout", persistent = false, minimap = true, world = true, crazy = true })
+      if ok and uid then self.wayUID, how = uid, "TomTom" end
+    end
+    if not how and C_Map and C_Map.SetUserWaypoint and UiMapPoint
+      and (not C_Map.CanSetUserWaypointOnMap or C_Map.CanSetUserWaypointOnMap(w.map)) then
+      local ok = pcall(function() C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(w.map, w.x, w.y)) end)
+      if ok then
+        how = "map pin"
+        if C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then pcall(C_SuperTrack.SetSuperTrackedUserWaypoint, true) end
+      end
+    end
+  end
+  print("|cffffd100GearScout:|r " .. (how and fmt("waypoint set: %s (%.1f, %.1f)", w.title or t.title or "task", w.x * 100, w.y * 100)
+    or "couldn't set a waypoint for this task."))
+  local T = ns.Tracker
+  if T and T.AddLog then
+    pcall(T.AddLog, T, "way", fmt("%s | %s | %s", t.id or "?", w and fmt("map %s %.1f %.1f %s", tostring(w.map), w.x * 100, w.y * 100, w.title or "") or "none", how or "failed"))
+  end
+  return how
 end
 
 ---------------------------------------------------------------------------

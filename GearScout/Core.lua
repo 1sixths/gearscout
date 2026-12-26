@@ -794,6 +794,53 @@ function GS:Sort(tasks, mode)
   table.sort(tasks, self.SORTS[mode] or self.SORTS.recommended)
 end
 
+-- The active task stays first until it's done, skipped, replaced with "Do this now", or stops being an
+-- upgrade. Better tasks that turn up meanwhile go under Next. Remembered per character for 4 hours, so a
+-- /reload doesn't change it. Returns the old record and, when it could not be kept, the reason.
+local ACTIVE_SECS = 4 * 3600
+local function BaseId(id) return id:match("^vault_") and id:gsub("_%d+$", "") or id end -- run counts shrink as you go
+
+function GS:KeepActive(order)
+  local all = self.db.activeByChar or {}
+  self.db.activeByChar = all
+  local a = all[CharKey()]
+  if not a or not a.id then return nil, "first pick" end
+  if time() - (a.t or 0) > ACTIVE_SECS then return a, "older than 4 hours" end
+  local at
+  for i, t in ipairs(order) do
+    if t.id == a.id then at = i; break end
+    if not at and t.id and BaseId(t.id) == BaseId(a.id) then at = i end
+  end
+  if not at then return a, "no longer offered" end
+  local t = order[at]
+  if t.hidden then return a, "hidden: " .. (t.reason or "?") end
+  if t.skipped then return a, "skipped" end
+  if t.cat == "blocked" or (t.value or 0) <= 0 then return a, "not an upgrade any more" end
+  if (order[1] or {}).pinned and at ~= 1 then return a, "Do this now chosen" end
+  if at ~= 1 then table.remove(order, at); table.insert(order, 1, t) end
+  return a, "did not fit the time left"
+end
+
+local LOGIN_GRACE = 20 -- quest and currency data arrive over the first seconds after a login or /reload
+function GS:NoteActive(old, why)
+  self.planStart = self.planStart or time()
+  if old and why == "no longer offered" and time() - self.planStart < LOGIN_GRACE then return end
+  local first = self.planOrder and self.planOrder[1]
+  local t = first and first.task
+  if not t then return end -- nothing planned: keep the record, the task may come back
+  local rec = self.db.activeByChar[CharKey()]
+  if rec and rec.id == t.id then rec.t = time(); return end
+  self.db.activeByChar[CharKey()] = { id = t.id, title = t.title, t = time() }
+  local T = ns.Tracker
+  if T and T.AddLog then
+    local map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+    local info = map and C_Map.GetMapInfo and C_Map.GetMapInfo(map)
+    pcall(T.AddLog, T, "task", fmt("%s -> %s | %s | %s (map %s, type %s, parent %s)", old and old.title or "none",
+      t.title or t.id, why or "?", info and info.name or "?", tostring(map), tostring(info and info.mapType),
+      tostring(info and info.parentMapID)))
+  end
+end
+
 -- Greedy: fill the time budget with the most efficient tasks.
 -- Only one option per vault row; repeatable tasks can be taken up to their count.
 function GS:Plan(tasks, budget)
@@ -812,6 +859,7 @@ function GS:Plan(tasks, budget)
     end
     if pin then self.db.pinned = nil end -- done, skipped or no longer offered
   end
+  local old, why = self:KeepActive(order)
   local left, usedGroup, total, gain = budget, {}, 0, 0
   local prog = self:Progress()
   self.planOrder = {}
@@ -833,6 +881,7 @@ function GS:Plan(tasks, budget)
       end
     end
   end
+  self:NoteActive(old, why)
   -- "Extra time": best crest farms per hour that weren't planned
   local spare, filler = budget - total, {}
   for _, t in ipairs(tasks) do

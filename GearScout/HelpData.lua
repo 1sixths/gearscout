@@ -83,7 +83,7 @@ ns.HelpData = {
     ["tier_catalyst"] = {
       what = "The Catalyst turns a piece of gear you already own into the matching class tier set piece, keeping its item level. Sets give bonuses at 2 and 4 pieces.",
       where = "Use the Catalyst in Silvermoon. It costs one charge, which is the Venomblight Manaflux currency.",
-      tip = "Charges build up slowly, about one every two weeks. GearScout picks pieces you will keep the longest first.",
+      tip = "Charges build up slowly until you unlock your set bonuses, then more start dropping. GearScout waits until you can complete a bonus, and saves weaker pieces for doing all four at once.",
     },
     ["tier_info"] = {
       what = "A tier set is a themed armor set from the raid with bonuses when you wear 2 or 4 pieces. This note shows which slots you are missing.",

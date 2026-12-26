@@ -497,6 +497,8 @@ local function ItemInfo(link, bag, bslot)
   info.minLevel = r[1] and r[6] or nil
   info.setID = r[1] and r[17] or nil
   if info.setID == 0 then info.setID = nil end
+  info.anySet = info.setID -- old tier and other sets: still never listed as safe to vendor
+  if info.setID and ns.GS and ns.GS.IsSeasonTier and not ns.GS:IsSeasonTier(info.setID) then info.setID = nil end
   info.ilvl = tonumber((try(C_Item.GetDetailedItemLevelInfo, link))) or (r[1] and tonumber(r[5])) or nil
   local raw = try(C_Item.GetItemStats, link)
   info.stats = NormStats(raw)
@@ -2003,7 +2005,7 @@ function Sim:VendorList()
     local info = it.info
     -- Items whose value rests on a special-effect estimate are never called safe to vendor
     -- (an assumed proc rate could undervalue them); they stay "check yourself" here.
-    local skip = info.check or info.setID or not info.gear or info.fx or info.hasEffect or info.hasUse
+    local skip = info.check or info.anySet or not info.gear or info.fx or info.hasEffect or info.hasUse
       or (it.ilvl or 0) < 200 or self:IsVendorIgnored(info.itemID)
     if not skip and BagItemHasEffectText(it) then skip = true end
     if not skip and IsPvP(info) then
