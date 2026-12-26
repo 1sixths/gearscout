@@ -31,9 +31,43 @@ end
 local function CrestData() return ns.Data.crests end
 GS.ReadTrack = function(_, slot) return ReadTrack(slot) end
 
+-- "of the Mist" achievement for a crest type: earned by anyone in the Warband, earned by this character.
+-- Seen results are remembered, in case the game only reports it on the character that earned it.
+function GS:MistEarned(key)
+  local C = CrestData()
+  local id = C and C.achievements and C.achievements[key]
+  if not id then return false, false end
+  local r = GetAchievementInfo and { pcall(GetAchievementInfo, id) } or {}
+  -- r[1] = pcall ok, then: id, name, points, completed, ..., wasEarnedByMe (13th return)
+  local completed, mine = r[1] and r[5] or false, r[1] and r[14] or false
+  local db = self.db
+  if db then
+    db.mistEarned = db.mistEarned or {}
+    if completed or mine then db.mistEarned[id] = true end
+    completed = completed or db.mistEarned[id]
+  end
+  return (completed or mine) and true or false, mine and true or false
+end
+
+-- Crests one paid rank costs on this character: half once another character has the achievement.
+function GS:RankCost(key)
+  local C = CrestData()
+  local base = C and C.costPerRank or 20
+  local warband, mine = self:MistEarned(key)
+  if warband and not mine then return C.discountCost or base end
+  return base
+end
+
+-- Highest item level this character has had in the item's slot: ranks up to it are free.
+local function Watermark(link)
+  if not link or not C_ItemUpgrade or not C_ItemUpgrade.GetHighWatermarkForItem then return 0 end
+  local ok, mine = pcall(C_ItemUpgrade.GetHighWatermarkForItem, link)
+  return ok and type(mine) == "number" and mine or 0
+end
+
 function GS:ScanCrests()
   local C = CrestData()
-  self.crest = { upgrades = {}, held = {}, room = {}, needs = {}, ready = {} }
+  self.crest = { upgrades = {}, held = {}, room = {}, needs = {}, ready = {}, cost = {} }
   if not C then return end
   local st = self.crest
 
@@ -53,6 +87,7 @@ function GS:ScanCrests()
       end
     end
     st.held[ct.key], st.room[ct.key], st.needs[ct.key] = q, room, {}
+    st.cost[ct.key] = self:RankCost(ct.key)
   end
 
   -- every remaining rank upgrade on equipped gear (slots Best gear replaces are skipped: see below)
@@ -70,6 +105,10 @@ function GS:ScanCrests()
   local mh = GetInventoryItemLink("player", 16)
   local twoHand = mh and not GetInventoryItemLink("player", 17)
     and TWO_HAND[select(4, C_Item.GetItemInfoInstant(mh)) or ""]
+  local function costOf(crest, mark, ilvl)
+    if mark > 0 and (ilvl or math.huge) <= mark then return 0 end
+    return st.cost[crest] or C.costPerRank or 20
+  end
   local function addUp(up)
     st.upgrades[#st.upgrades + 1] = up
     table.insert(st.needs[up.crest], up)
@@ -80,11 +119,13 @@ function GS:ScanCrests()
       local tdef = track and C.tracks[track]
       if tdef and cur and top and cur < top then
         local weight = (slot == 16 and twoHand) and 2 or 1
+        local mark = Watermark(GetInventoryItemLink("player", slot))
         for r = cur + 1, top do
           local crest = tdef.crestForRank and tdef.crestForRank[r]
           local gain = (tdef.ilvls[r] or 0) - (tdef.ilvls[r - 1] or 0)
           if crest and st.needs[crest] and gain > 0 then
-            local up = { slot = slot, rank = r, track = track, crest = crest, gain = gain * weight }
+            local up = { slot = slot, rank = r, track = track, crest = crest, gain = gain * weight,
+              cost = costOf(crest, mark, tdef.ilvls[r]) }
             if simOK then
               local ok, pct = pcall(S.UpgradeDelta, S, slot, tdef.ilvls[r - 1], tdef.ilvls[r])
               if ok and type(pct) == "number" then up.pct = pct end
@@ -97,19 +138,19 @@ function GS:ScanCrests()
   end
 
   if simOK then
-    local cost0 = C.costPerRank or 20
     -- (1) the item Best gear takes from your bags replaces the worn one: list ITS upgrades
     local okC, chosen = pcall(S.ChosenBagItems, S)
     for _, b in ipairs(okC and type(chosen) == "table" and chosen or {}) do
       local tdef = b.track and C.tracks[b.track]
       if tdef and b.trackCur and b.trackTop and b.trackCur < b.trackTop then
         local weight = TWO_HAND[b.equipLoc or ""] and 2 or 1
+        local mark = Watermark(b.link)
         for r = b.trackCur + 1, b.trackTop do
           local crest = tdef.crestForRank and tdef.crestForRank[r]
           local gain = (tdef.ilvls[r] or 0) - (tdef.ilvls[r - 1] or 0)
           if crest and st.needs[crest] and gain > 0 then
             local up = { slot = b.slot, rank = r, track = b.track, crest = crest, gain = gain * weight,
-              bagName = b.name, bagLink = b.link }
+              bagName = b.name, bagLink = b.link, cost = costOf(crest, mark, tdef.ilvls[r]) }
             local ok, pct = pcall(S.ChosenUpgradeDelta, S, b.slot, tdef.ilvls[r - 1], tdef.ilvls[r])
             if ok and type(pct) == "number" then up.pct = pct end
             addUp(up)
@@ -124,12 +165,14 @@ function GS:ScanCrests()
       local tdef = b.track and C.tracks[b.track]
       if tdef then
         local left, reach, spent = {}, b.trackCur, 0
+        local mark = Watermark(b.link)
         for k, v in pairs(st.held) do left[k] = v end
         for r = b.trackCur + 1, b.trackTop do
           local crest = tdef.crestForRank and tdef.crestForRank[r]
-          if crest and (left[crest] or 0) >= cost0 then
-            left[crest] = left[crest] - cost0
-            reach, spent = r, spent + cost0
+          local c = crest and costOf(crest, mark, tdef.ilvls[r])
+          if c and (left[crest] or 0) >= c then
+            left[crest] = (left[crest] or 0) - c
+            reach, spent = r, spent + c
           else
             break
           end
@@ -161,13 +204,15 @@ function GS:ScanCrests()
         end
         local b, tdef = o.item, o.tdef
         local weight = TWO_HAND[b.equipLoc or ""] and 2 or 1
+        local mark = Watermark(b.link)
         local prev
         for r = b.trackCur + 1, b.trackTop do
           local crest = tdef.crestForRank and tdef.crestForRank[r]
           local gain = (tdef.ilvls[r] or 0) - (tdef.ilvls[r - 1] or 0)
           if crest and st.needs[crest] and gain > 0 then
             local up = { slot = pos, rank = r, track = b.track, crest = crest, gain = gain * weight,
-              bagName = b.name, bagLink = b.link, instead = true, insideTotal = o.total }
+              bagName = b.name, bagLink = b.link, instead = true, insideTotal = o.total,
+              cost = costOf(crest, mark, tdef.ilvls[r]) }
             local ok, p = pcall(S.BagUpgradeDelta, S, b.link, tdef.ilvls[r])
             local ok0, p0 = pcall(S.BagUpgradeDelta, S, b.link, tdef.ilvls[r - 1])
             if ok and ok0 and type(p) == "number" and type(p0) == "number" then up.pct = p - p0 end
@@ -178,16 +223,18 @@ function GS:ScanCrests()
     end
   end
 
-  -- order each crest's needs by best gain first; held crests fund the first ones
-  local cost = C.costPerRank or 20
+  -- free ranks first, then best gain; held crests fund the first ones
   for key, list in pairs(st.needs) do
     table.sort(list, function(a, b)
+      if (a.cost == 0) ~= (b.cost == 0) then return a.cost == 0 end
       if a.pct and b.pct and a.pct ~= b.pct then return a.pct > b.pct end
       return a.gain > b.gain
     end)
-    local affordable = floor((st.held[key] or 0) / cost)
+    local left = st.held[key] or 0
     local ready = { n = 0, gain = 0 }
-    for i = 1, min(affordable, #list) do
+    for i = 1, #list do
+      if list[i].cost > left then break end
+      left = left - list[i].cost
       ready.n = ready.n + 1
       ready.gain = ready.gain + list[i].gain
     end
@@ -200,16 +247,18 @@ end
 function GS:CrestGain(key, amount)
   local st, C = self.crest, CrestData()
   if not st or not C or not st.needs[key] or not amount or amount <= 0 then return 0 end
-  local cost = C.costPerRank or 20
+  local cost = st.cost[key] or C.costPerRank or 20
   amount = min(amount, st.room[key] or amount)
   local list = st.needs[key]
   local start = (st.held[key] or 0) / cost -- upgrades already funded
   local stop = start + amount / cost
-  local gain = 0
-  for i = 1, #list do
-    local lo, hi = i - 1, i
-    local overlap = min(hi, stop) - max(lo, start)
-    if overlap > 0 then gain = gain + overlap * list[i].gain end
+  local gain, i = 0, 0
+  for _, up in ipairs(list) do
+    if up.cost > 0 then -- free ranks need no crests
+      i = i + 1
+      local overlap = min(i, stop) - max(i - 1, start)
+      if overlap > 0 then gain = gain + overlap * up.gain end
+    end
   end
   return gain
 end
@@ -251,7 +300,6 @@ GS.SLOT_NAME = SLOT_NAME
 function GS:AddSpendCrestTask(tasks)
   local st, C = self.crest, CrestData()
   if not st or not C then return end
-  local cost = C.costPerRank or 20
   local n, gain, bySlot, order = 0, 0, {}, {}
   for _, ct in ipairs(C.types) do
     local r = st.ready[ct.key]
@@ -268,33 +316,39 @@ function GS:AddSpendCrestTask(tasks)
           order[#order + 1] = g
         end
         g.lo, g.hi = min(g.lo, up.rank - 1), max(g.hi, up.rank)
-        g.gain, g.crests = g.gain + up.gain, g.crests + cost
+        g.gain, g.crests = g.gain + up.gain, g.crests + up.cost
         if up.pct then g.pct = (g.pct or 0) + up.pct end
       end
     end
   end
   if n == 0 then return end
   table.sort(order, function(a, b)
-    if a.pct and b.pct then return a.pct / a.crests > b.pct / b.crests end
+    if a.pct and b.pct then return a.pct / max(a.crests, 1) > b.pct / max(b.crests, 1) end
     return a.gain > b.gain
   end)
   local steps = {}
   for _, g in ipairs(order) do
+    local price = g.crests > 0 and fmt("%d %s", g.crests, g.name) or "free"
     if g.instead then
-      steps[#steps + 1] = fmt("Upgrade %s instead (%d crests): %+.1f%% (%s %d/6 -> %d/6, replaces the worn %s)", g.bagName,
-        g.crests, g.total or g.pct or 0, g.track, g.lo, g.hi, (SLOT_NAME[g.slot] or "item"):lower())
+      steps[#steps + 1] = fmt("Upgrade %s instead (%s): %+.1f%% (%s %d/6 -> %d/6, replaces the worn %s)", g.bagName,
+        g.crests > 0 and (g.crests .. " crests") or "free", g.total or g.pct or 0, g.track, g.lo, g.hi, (SLOT_NAME[g.slot] or "item"):lower())
     elseif g.bagName then
-      steps[#steps + 1] = fmt("%s: in bags: %s %s %d/6 -> %d/6 (+%d ilvl%s, %d %s)", SLOT_NAME[g.slot] or ("slot " .. g.slot),
-        g.bagName, g.track, g.lo, g.hi, g.gain, g.pct and fmt(", %+.1f%% damage", g.pct) or "", g.crests, g.name)
+      steps[#steps + 1] = fmt("%s: in bags: %s %s %d/6 -> %d/6 (+%d ilvl%s, %s)", SLOT_NAME[g.slot] or ("slot " .. g.slot),
+        g.bagName, g.track, g.lo, g.hi, g.gain, g.pct and fmt(", %+.1f%% damage", g.pct) or "", price)
     else
-    steps[#steps + 1] = fmt("%s: %s %d/6 -> %d/6 (+%d ilvl%s, %d %s)", SLOT_NAME[g.slot] or ("slot " .. g.slot),
-      g.track, g.lo, g.hi, g.gain, g.pct and fmt(", %+.1f%% damage", g.pct) or "", g.crests, g.name)
+    steps[#steps + 1] = fmt("%s: %s %d/6 -> %d/6 (+%d ilvl%s, %s)", SLOT_NAME[g.slot] or ("slot " .. g.slot),
+      g.track, g.lo, g.hi, g.gain, g.pct and fmt(", %+.1f%% damage", g.pct) or "", price)
     end
+  end
+  local half = {}
+  for _, ct in ipairs(C.types) do
+    if (st.cost[ct.key] or 0) > 0 and st.cost[ct.key] < (C.costPerRank or 20) then half[#half + 1] = ct.key end
   end
   local t = {
     id = "spend_crests", cat = "vault", title = fmt("Upgrade gear with crests: %d upgrades ready", n),
     mins = 3, value = gain / ns.Data.ilvlSlots, solo = true, steps = steps,
-    detail = "At the item upgrade vendor. Best first: " .. (steps[1] or ""),
+    detail = "At the item upgrade vendor. Best first: " .. (steps[1] or "")
+      .. (#half > 0 and (". Warband half price: " .. table.concat(half, ", ")) or ""),
   }
   t.eff = t.value / (t.mins / 60)
   tasks[#tasks + 1] = t
@@ -307,15 +361,17 @@ function GS:AddCrestTradeTasks(tasks)
   for from, tr in pairs(C.tradeUp) do
     local held = st.held[from] or 0
     local useless = (#(st.needs[from] or {}) == 0)
-    local bundles = floor(held / (tr.ratio or 3))
-    if useless and bundles > 0 then
-      local g = self:CrestGain(tr.to, bundles)
+    local size = tr.bundle or 1
+    local got = floor(held / ((tr.ratio or 3) * size)) * size -- higher crests you'd receive
+    local _, unlocked = self:MistEarned(from)
+    if useless and unlocked and got > 0 then
+      local g = self:CrestGain(tr.to, got)
       if g > 0 then
         local t = {
           id = "trade_" .. from, cat = "vault", mins = 3, solo = true, approx = tr.approx,
-          title = fmt("Trade %d %s crests up into %d %s", bundles * (tr.ratio or 3), from, bundles, tr.to),
+          title = fmt("Trade %d %s crests up into %d %s", got * (tr.ratio or 3), from, got, tr.to),
           value = g / ns.Data.ilvlSlots,
-          detail = tr.note or "You have nothing left to upgrade with these; the higher crests fund real upgrades.",
+          detail = "At Vaskarn in Silvermoon. You have nothing left to upgrade with these; the higher crests fund real upgrades.",
         }
         t.eff = t.value / (t.mins / 60)
         tasks[#tasks + 1] = t

@@ -121,11 +121,15 @@ ns.Data.labyrinth = {
   mins = 30,
   loot = { -- Delve tiers 1-11 recommended ilvl; loot assumed to follow normal Bountiful delve table (not directly confirmed).
     perTier = { [8] = 295, [11] = 295 }, note = "Bountiful Coffers use delve loot by tier; 3 Heroic Soul Fragments = random Hero 2/6 (308) delve piece; 3 Mythical Soul Fragments = Myth-track armor pick (Venerated Loa Armament); vendor Wah'du sells Myth 2/6 (321) for 3 Mythical Soul Fragments.",
-    fragmentHero = 308, vendorMyth = 321 },
+    fragmentHero = 308 },
   vault = { counts = true, ilvl = nil, note = "Counts toward World vault row. Wiki: each chamber counts as its own delve; Method: 3 rooms = 1 delve, 9 rooms = 3 delves. Icy Veins: 3 chambers = 1 vault slot." },
   crests = nil, -- no crest rewards found
   keyRequired = true, -- Bountiful Coffer Keys open the coffers; entry itself needs no key (wiki)
-  weekly = nil, -- lockout unknown; Mythical Soul Fragment quests suspected weekly (unconfirmed)
+  -- Wah'du's catch-up quests: 1 Mythical Soul Fragment each, 6 per character ever; 3 buy one Myth 2/6
+  -- item of your choice. All six have been out since late Nov 2026. Sources disagree on weapons, so only
+  -- armor, cloak, neck and rings are counted. https://warcraft.wiki.gg/wiki/Mythical_Soul_Fragment
+  wahdu = { itemID = 285065, ilvl = 321, perItem = 3, total = 6, minIlvl = 288, mins = 15,
+    slots = { 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 15 } },
   note = "Players 1-5; solo Tier 11 possible. Recommended ilvl by tier (Method): T1 170 ... T8 296, T11 309.",
   approx = true,
   source = "https://warcraft.wiki.gg/wiki/Labyrinth_of_Kindo%27jan",
@@ -150,14 +154,17 @@ ns.Data.tier = {
   source = "https://warcraft.wiki.gg/wiki/The_Venomous_Abyss",
 }
 
--- Renown gear. Champion-track 1/6 per Method/Icy Veins; Icy Veins tooltip text says il246 (stale, pre-Season 2). ilvl 292 = Champion 1/6 in Season 2 (derived, approx).
--- Source: https://www.method.gg/guides/how-to-gear-fast-and-reach-item-level-335-in-wow-midnight-season-2 , https://www.icy-veins.com/wow/news/players-are-doing-world-events-for-champion-gear-in-midnight/
+-- Renown gear: Champion bracers from the new faction; the four older items are Veteran in Season 2
+-- (they stop at 295) and each needs a quest tied to that faction's weekly event. Shown only once the
+-- renown is reached; low priority. mins includes the event.
+-- Source: https://www.icy-veins.com/wow/news/players-are-picking-up-four-easy-gear-upgrades-in-midnight-season-2/ ,
+--         https://www.method.gg/guides/how-to-gear-fast-and-reach-item-level-335-in-wow-midnight-season-2
 ns.Data.renownGear = {
-  { faction = "Zul'jarra's Forces",  renown = 9, invSlot = 9,  track = "Champion", ilvl = 292, approx = true },
-  { faction = "Amani Tribe",         renown = 9, invSlot = 2,  track = "Champion", ilvl = 292, approx = true },
-  { faction = "Silvermoon Court",    renown = 9, invSlot = 1,  track = "Champion", ilvl = 292, approx = true },
-  { faction = "Hara'ti",             renown = 8, invSlot = 6,  track = "Champion", ilvl = 292, approx = true },
-  { faction = "The Singularity",     renown = 7, invSlot = 13, track = "Champion", ilvl = 292, approx = true },
+  { faction = "Zul'jarra's Forces",  renown = 9, invSlot = 9,  track = "Champion", ilvl = 292, mins = 10, how = "Quest from Jan'sari at Tokka's Landing" },
+  { faction = "Amani Tribe",         renown = 9, invSlot = 2,  track = "Veteran",  ilvl = 279, mins = 25, how = "Quest: take part in Abundance" },
+  { faction = "Silvermoon Court",    renown = 9, invSlot = 1,  track = "Veteran",  ilvl = 279, mins = 30, how = "Quest: complete Saltheril's Soiree" },
+  { faction = "Hara'ti",             renown = 8, invSlot = 6,  track = "Veteran",  ilvl = 279, mins = 25, how = "Quest: find a relic in Legends of the Haranir" },
+  { faction = "The Singularity",     renown = 7, invSlot = 13, track = "Veteran",  ilvl = 279, mins = 25, how = "Quest: win a Stormarion Assault" },
 }
 
 -- Queue requirements. Source: https://warcraft.wiki.gg/wiki/Midnight_Season_2

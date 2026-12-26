@@ -76,8 +76,8 @@ ns.HelpData = {
       tip = "Each crest type only upgrades items up to a limit set by its track. Upgrade the piece you will keep longest.",
     },
     ["trade_"] = {
-      what = "Some crest types can be traded up into a better type at a fixed ratio, so you can use spare lower crests when you are short of the better ones.",
-      where = "Do this from the crest or upgrade vendor window in Silvermoon.",
+      what = "Spare crests trade up into the next type, 30 for 10. Each trade unlocks on a character when it earns that track's 'of the Mist' achievement.",
+      where = "Talk to Vaskarn in Silvermoon.",
       tip = "Trading costs more than one crest for each new crest, so only trade when you need the better type to finish an upgrade.",
     },
     ["tier_catalyst"] = {
@@ -98,7 +98,7 @@ ns.HelpData = {
     ["renown_"] = {
       what = "Renown is your standing with a Midnight faction. At certain ranks a faction gives you a free piece of gear, so it is guaranteed progress.",
       where = "Earn renown by doing quests and activities in that faction's zone, then do the reward quest the faction gives.",
-      tip = "The gear is a one-time reward per faction on each character. Some ranks may need the right weekly quests first.",
+      tip = "Low priority: other sources are faster. Only the Zul'jarra bracers are Champion; the other four are Veteran and stop at 295.",
     },
     ["catchup_"] = {
       what = "Catch-up gear helps new level 90 characters, or ones with low item level, to catch up with players who started earlier in the season.",
@@ -109,6 +109,11 @@ ns.HelpData = {
       what = "The Labyrinth of Kindo'jan is a very large Delve with nine chambers and a final boss. It is built for one to five players.",
       where = "The quest starts at Tokka's Landing on the Coiled Isle. The Labyrinth entrance is in Eversong Woods.",
       tip = "Bountiful Coffers inside need Restored Coffer Keys. Wiki and guides disagree on how chambers count for the Vault.",
+    },
+    ["labyrinth_myth"] = {
+      what = "Wah'du gives six quests per character, each worth one Mythical Soul Fragment. Three fragments buy a Myth item, so you can get two in total.",
+      where = "Wah'du stands just inside the Labyrinth of Kindo'jan in Eversong Woods. His quests need a chamber on Tier 8 or higher.",
+      tip = "Missed weeks can be caught up. Buy these before using the Catalyst or crafting in that slot. Guides disagree on whether he sells weapons, so check his stock.",
     },
     ["event_vaults"] = {
       what = "Vaults of Atal'Utek is a group event on the Coiled Isle. Defeat the Ancient Foe boss of the week within 10 minutes for gear and crests.",
@@ -182,7 +187,7 @@ ns.HelpData = {
     ["Crests"] = {
       what = "Crests are currencies earned in dungeons, raids, Delves and events. You spend them to upgrade gear you already own to a higher item level.",
       where = "Use the item upgrade vendor in Silvermoon. Your crest counts are in the Currency tab of your character panel.",
-      tip = "Every crest type has its own cap per week. Only upgrade gear you plan to keep.",
+      tip = "There is no weekly cap. Ranks cost half once another of your characters has that track's 'of the Mist' achievement, and are free up to the best item level you've had in that slot.",
     },
     ["Catalyst"] = {
       what = "The Catalyst converts a piece of gear you own into your class's tier set piece, keeping item level. Set bonuses unlock at 2 and 4 pieces.",

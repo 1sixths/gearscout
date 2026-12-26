@@ -9,6 +9,11 @@ ns.Data.crests = {
   -- Icy Veins news: "Each upgrade costs a fixed 20 crests" (rank 1 free; 2..6 cost 20 each = 100 per track).
   -- (Early 12.1 scaling costs were called a bug by Blizzard.) A small gold cost also applies (amount unknown).
   costPerRank = 20,
+  -- Half price on a track once ANOTHER character in the Warband has its "of the Mist" achievement.
+  -- (The character that earned it has every slot at that track's cap, so its ranks are free anyway.)
+  discountCost = 10,
+  -- IDs from warcraft.wiki.gg / wowdb external links (checked 2026-12-26; they are NOT consecutive).
+  achievements = { adventurer = 62410, veteran = 62411, champion = 62412, hero = 62414, myth = 62416 },
 
   -- warcraft.wiki.gg currency pages (IDs inferred from wowhead/wowdb links on each page)
   types = {
@@ -37,18 +42,15 @@ ns.Data.crests = {
 
   sources = {
     -- Crest TYPE per tier: Icy Veins news (T1-4 adv, T5-6 vet, T7-10 champ, T11 hero; Icy gear guide says T7-8 champ).
-    -- Per-run AMOUNTS not found in any source (nil). warcraft.wiki.gg Midnight_Season_2: T8+ clearing all nemesis packs = +5 extra.
-    -- Delve amounts: NO source gives them; 10/run is a placeholder (approx). Verify in game and edit.
+    -- Amounts: warcraft.wiki.gg Midnight_Season_2 (Bountiful; T1-3 give none). T8+ clearing all
+    -- nemesis packs = +5 extra (not counted here).
     delve = {
-      [1]  = { crest = "adventurer", amount = 10, approx = true },
-      [2]  = { crest = "adventurer", amount = 10, approx = true },
-      [3]  = { crest = "adventurer", amount = 10, approx = true },
-      [4]  = { crest = "adventurer", amount = 10, approx = true },
-      [5]  = { crest = "veteran",    amount = 10, approx = true },
-      [6]  = { crest = "veteran",    amount = 10, approx = true },
-      [7]  = { crest = "champion",   amount = 10, approx = true },
-      [8]  = { crest = "champion",   amount = 10, approx = true },
-      [11] = { crest = "hero",       amount = 10, approx = true },
+      [4]  = { crest = "adventurer", amount = 4 },
+      [5]  = { crest = "veteran",    amount = 4 },
+      [6]  = { crest = "veteran",    amount = 6 },
+      [7]  = { crest = "champion",   amount = 4 },
+      [8]  = { crest = "champion",   amount = 6 },
+      [11] = { crest = "hero",       amount = 15 },
     },
 
     -- Crest type: Icy Veins gear guide (Normal=Adventurer, Hard=Veteran, Nightmare=Champion).
@@ -67,9 +69,11 @@ ns.Data.crests = {
     keystone = {
       [2]  = { crest = "champion", amount = 12 },
       [4]  = { crest = "hero",     amount = 10 },
+      [5]  = { crest = "hero",     amount = 10, approx = true }, -- warcraft.wiki.gg
       [6]  = { crest = "hero",     amount = 14 },
       [7]  = { crest = "hero",     amount = 16 },
       [8]  = { crest = "hero",     amount = 18 },
+      [9]  = { crest = "myth",     amount = 10 }, -- warcraft.wiki.gg
       [10] = { crest = "myth",     amount = 12 },
     },
 
@@ -105,9 +109,12 @@ ns.Data.crests = {
     "Veteran crests can be converted to Champion at 3:1 after Veteran gear is 295 in every slot; Vaskarn in Silvermoon exchanges 10 higher-tier crests for 1 lower-tier bundle (warcraft.wiki.gg, Icy Veins).",
     "Uncapped extras: Nemesis boss Azta'rec gives 30 Hero (and 30 Myth in week 2); Tier 11 delve Gilded Stash gives Hero/Myth crests up to 4 per week.",
   },
-  -- Trading unusable lower crests up (warcraft.wiki.gg Veteran_Mistcrest; 3:1 once Veteran gear is maxed). approx.
+  -- Trading spare crests up at Vaskarn in Silvermoon: 30 for 10. Each step unlocks on the character
+  -- that earns that track's "of the Mist" achievement.
   tradeUp = {
-    veteran = { to = "champion", ratio = 3, approx = true,
-      note = "Veteran crests convert 3:1 into Champion once your Veteran gear is fully upgraded." },
+    adventurer = { to = "veteran",  ratio = 3, bundle = 10 },
+    veteran    = { to = "champion", ratio = 3, bundle = 10 },
+    champion   = { to = "hero",     ratio = 3, bundle = 10 },
+    hero       = { to = "myth",     ratio = 3, bundle = 10 },
   },
 }

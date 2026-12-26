@@ -431,25 +431,81 @@ function GS:AddLabyrinthTask(tasks)
   })
 end
 
+-- Wah'du's Mythical Soul Fragments: six per character, three buy one Myth item of your choice.
+-- The game doesn't say how many you've had, so count them as they reach your bags.
+function GS:FragmentsSeen(W)
+  local n = C_Item and C_Item.GetItemCount and tonumber((C_Item.GetItemCount(W.itemID))) or 0
+  self.db.wahduByChar = self.db.wahduByChar or {}
+  local ck = self.CharKey()
+  local p = self.db.wahduByChar[ck]
+  if not p then p = { seen = n, last = n }; self.db.wahduByChar[ck] = p end
+  if n > p.last then
+    p.seen, p.last = min(W.total, p.seen + n - p.last), n
+  elseif n < p.last and (p.last - n) % W.perItem == 0
+    and not (C_Container and C_Container.GetContainerNumSlots and C_Container.GetContainerNumSlots(0) == 0) then
+    p.last = n -- spent at the vendor (bags not loaded yet at login don't count as spending)
+  end
+  p.seen = max(p.seen, n)
+  return n, p.seen
+end
+
+function GS:AddWahduTask(tasks)
+  local W = D.labyrinth and D.labyrinth.wahdu
+  if not W then return end
+  local n, seen = self:FragmentsSeen(W)
+  if n < W.perItem and seen >= W.total then return end -- both items bought
+  local best = {}
+  for _, inv in ipairs(W.slots) do
+    local g = max(0, W.ilvl - self:EquippedIlvl(inv))
+    if g > 0 then best[#best + 1] = { g = g, inv = inv } end
+  end
+  if #best == 0 then return end
+  table.sort(best, function(a, b) if a.g ~= b.g then return a.g > b.g end return a.inv < b.inv end)
+  local names = {}
+  for i = 1, min(3, #best) do names[i] = fmt("%s +%d", (self.SLOT_NAME or {})[best[i].inv] or "item", best[i].g) end
+  local pick = "Biggest item level gains: " .. table.concat(names, ", ") .. "."
+  local value = ToAvg(best[1].g)
+  if n >= W.perItem then
+    tasks[#tasks + 1] = Eff({ id = "labyrinth_myth", cat = "loot", solo = true, mins = 5, value = value,
+      title = fmt("Buy a Myth item from Wah'du (%d)", W.ilvl),
+      detail = fmt("You have %d of %d Mythical Soul Fragments. %s", n, W.perItem, pick) })
+    return
+  end
+  local t = { id = "labyrinth_myth", cat = "loot", solo = true, mins = W.mins, value = value / W.perItem, approx = true,
+    title = fmt("Wah'du quest: Mythical Soul Fragment (%d/%d)", n, W.perItem), count = W.perItem - n,
+    detail = fmt("One Labyrinth chamber on Tier 8+. %d fragments buy a Myth %d item in a slot you choose; six quests per character. %s Already bought both? Right-click: Never suggest this.",
+      W.perItem, W.ilvl, pick) }
+  if not self:Ok(W.minIlvl) and self.AddHidden then
+    self.AddHidden(tasks, t, fmt("Needs Tier 8 Delves, usually ilvl %d+ (you're %.0f).", W.minIlvl, self.avg))
+    return
+  end
+  tasks[#tasks + 1] = Eff(t)
+end
+
+-- Renown level with a faction, found by name; nil when the game doesn't list it.
+function GS:RenownLevel(name)
+  local M = C_MajorFactions
+  if not M or not M.GetMajorFactionIDs or not M.GetMajorFactionData then return nil end
+  for _, id in ipairs(M.GetMajorFactionIDs() or {}) do
+    local fd = M.GetMajorFactionData(id)
+    if fd and fd.name == name then return fd.renownLevel end
+  end
+end
+
+-- Only once the renown is already there: there are faster ways to gear than farming it.
 function GS:AddRenownTasks(tasks)
   local SN = self.SLOT_NAME or {}
   for i, r in ipairs(D.renownGear or {}) do
-    if r.ilvl and r.invSlot then
-      local cur = self:EquippedIlvl(r.invSlot)
-      local g = max(0, r.ilvl - cur)
-      local have
-      if r.factionID and C_MajorFactions and C_MajorFactions.GetMajorFactionData then
-        local fd = C_MajorFactions.GetMajorFactionData(r.factionID)
-        have = fd and fd.renownLevel
-      end
-      if g > 0 and (not have or have >= (r.renown or 0)) then
-        tasks[#tasks + 1] = Eff({
-          id = "renown_" .. i, cat = "loot", solo = true, mins = 5, value = ToAvg(g),
-          title = fmt("Renown gear: %s %d (%s)", SN[r.invSlot] or "item", r.ilvl, r.faction or "?"),
-          detail = fmt("%s at Renown %d%s.", r.faction or "Faction", r.renown or 0,
-            have and "" or " (if you've reached it)"),
-        })
-      end
+    local cur = self:EquippedIlvl(r.invSlot)
+    if r.invSlot == 13 then cur = min(cur, self:EquippedIlvl(14)) end
+    local g = max(0, r.ilvl - cur)
+    local have = g > 0 and self:RenownLevel(r.faction)
+    if have and have >= r.renown then
+      tasks[#tasks + 1] = Eff({
+        id = "renown_" .. i, cat = "loot", solo = true, mins = r.mins, value = ToAvg(g), approx = true,
+        title = fmt("Renown gear: %s %d (%s)", r.invSlot == 13 and "Trinket" or SN[r.invSlot] or "item", r.ilvl, r.faction),
+        detail = fmt("%s track. %s. One time only.", r.track, r.how),
+      })
     end
   end
 end
@@ -469,6 +525,26 @@ function GS:AddCatchUpTasks(tasks)
   end
 end
 
+-- One line per session in the testing log: what the game reported for discounts, renown and currencies.
+function GS:LogSeason()
+  local T = ns.Tracker
+  if self.seasonLogged or not T or not T.AddLog or not T.log or not T.IsLogging or not T:IsLogging() then return end
+  self.seasonLogged = true
+  local out = {}
+  for _, ct in ipairs((D.crests and D.crests.types) or {}) do
+    local warband, mine = self:MistEarned(ct.key)
+    out[#out + 1] = fmt("%s cost=%s held=%s warband=%s mine=%s", ct.key, tostring(self.crest and self.crest.cost[ct.key]),
+      tostring(self.crest and self.crest.held[ct.key]), tostring(warband), tostring(mine))
+  end
+  local free = 0
+  for _, up in ipairs((self.crest and self.crest.upgrades) or {}) do if up.cost == 0 then free = free + 1 end end
+  out[#out + 1] = "free ranks=" .. free
+  for _, r in ipairs(D.renownGear or {}) do out[#out + 1] = r.faction .. "=" .. tostring((self:RenownLevel(r.faction))) end
+  local w = self.db.wahduByChar and self.db.wahduByChar[self.CharKey()]
+  if w then out[#out + 1] = fmt("fragments=%d seen=%d", w.last, w.seen) end
+  T:AddLog("season", table.concat(out, "; "))
+end
+
 ---------------------------------------------------------------------------
 function GS:AddExtraTasks(tasks)
   local function Try(f)
@@ -480,9 +556,11 @@ function GS:AddExtraTasks(tasks)
   Try(self.AddTierTasks)
   Try(self.AddEventTasks)
   Try(self.AddLabyrinthTask)
+  Try(self.AddWahduTask)
   Try(self.AddRenownTasks)
   Try(self.AddCatchUpTasks)
   if self.AddCrestTradeTasks then Try(self.AddCrestTradeTasks) end
+  Try(self.LogSeason)
 end
 
 -- World quest list changes as reward data loads.

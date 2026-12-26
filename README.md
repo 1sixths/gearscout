@@ -1,4 +1,4 @@
-# GearScout by Sixths (v0.6.5) — weekly ilvl planner for WoW Midnight
+# GearScout by Sixths (v0.6.6) — weekly ilvl planner for WoW Midnight
 
 Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Manual: copy the `GearScout` folder into `World of Warcraft/_retail_/Interface/AddOns/`, then type `/gsc`.
 
@@ -10,6 +10,13 @@ Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Ma
 - Sorts: Recommended (vault goals first, then best per hour), Time, Biggest upgrade, Upgrade/hour.
 - "Minutes I have today" + **Plan it** stars (★) the best set of tasks that fits your time.
 - Bountiful Delves fold in getting a Coffer Key first when you don't have one, using the fastest shard source.
+
+## New in v0.6.6
+- Item levels corrected: Mythic+ drops from +6 up, raid Great Vault rewards and Heroic dungeons. +5 and +9 keys added (Myth crests start at +9). Real crest amounts for Delves.
+- Crest costs check your achievements: half price on tracks where another of your characters has the "of the Mist" achievement, and free ranks up to the best item level you've had in a slot.
+- Crest trades cover every type (30 for 10) and only show once that character has unlocked them.
+- Wah'du's Labyrinth quests: two Myth 321 items of your choice per character, with the best slots listed.
+- Renown gear shows only once you have the renown, with corrected item levels.
 
 ## New in v0.6.3 – v0.6.5
 - v0.6.5: an item's special effect is valued the same whether it's worn or in your bags (fixes Best gear swapping trinkets back and forth). After Equip all, Best gear checks itself and won't offer to undo its own swap.

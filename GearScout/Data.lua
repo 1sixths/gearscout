@@ -21,7 +21,7 @@ ns.Data = {
 
   -- Fallback Great Vault thresholds if the API returns nothing (raid / dungeons / world)
   vaultThresholds = { raid = { 2, 4, 6 }, dungeon = { 1, 4, 8 }, world = { 2, 4, 8 } },
-  vaultFallbackIlvl = { raid = 285, dungeon = 292, world = 279 },
+  vaultFallbackIlvl = { raid = 292, dungeon = 289, world = 279 },
 
   -- Delves. End-of-run loot needs a Bountiful delve + Restored Coffer Key. Loot caps at T8.
   -- Regular (non-bountiful) delves still count for the World vault row.
@@ -56,7 +56,7 @@ ns.Data = {
   },
 
   dungeons = {
-    { key = "heroic", label = "Heroic dungeon (random queue)", loot = 279, vault = 292, minIlvl = 260, mins = 18,
+    { key = "heroic", label = "Heroic dungeon (random queue)", loot = 276, vault = 289, minIlvl = 260, mins = 18,
       queue = "finder", drops = 0.8, group = true, approx = true },
     { key = "m0", label = "Mythic 0 dungeon", loot = 292, vault = 302, minIlvl = 280, mins = 22,
       queue = "premade", drops = 0.8, group = true, note = "Daily lockout per dungeon. Needs a premade group." },
@@ -68,10 +68,12 @@ ns.Data = {
   keystones = {
     { level = 2,  loot = 295, vault = 305, minIlvl = 288, mins = 25 },
     { level = 4,  loot = 298, vault = 308, minIlvl = 294, mins = 26 },
-    { level = 6,  loot = 302, vault = 311, minIlvl = 300, mins = 28 },
-    { level = 7,  loot = 302, vault = 315, minIlvl = 303, mins = 28 },
-    { level = 8,  loot = 305, vault = 315, minIlvl = 306, mins = 30 },
-    { level = 10, loot = 308, vault = 318, minIlvl = 312, mins = 32,
+    { level = 5,  loot = 302, vault = 308, minIlvl = 297, mins = 27 },
+    { level = 6,  loot = 305, vault = 311, minIlvl = 300, mins = 28 },
+    { level = 7,  loot = 305, vault = 315, minIlvl = 303, mins = 28 },
+    { level = 8,  loot = 308, vault = 315, minIlvl = 306, mins = 30 },
+    { level = 9,  loot = 308, vault = 315, minIlvl = 309, mins = 31, note = "Myth crests start at +9." },
+    { level = 10, loot = 311, vault = 318, minIlvl = 312, mins = 32,
       note = "+10 and higher also awards an Ascendant Venomstone." },
   },
 
@@ -80,10 +82,10 @@ ns.Data = {
     bosses = 8,
     bossTier = { 1, 2, 2, 3, 3, 3, 4, 4 }, -- which loot column each boss uses
     difficulties = {
-      { key = "lfr",    label = "Raid Finder", diffID = 17, minIlvl = 276, loot = { 279, 282, 285, 289 }, vault = 285, minsPerBoss = 9, queue = "finder", queueShare = 0.5, drops = 0.2, approxVault = true },
-      { key = "normal", label = "Normal raid", diffID = 14, minIlvl = 288, loot = { 292, 295, 298, 302 }, vault = 298, minsPerBoss = 17, queue = "premade", queueShare = 0.25, drops = 0.2, approxVault = true },
-      { key = "heroic", label = "Heroic raid", diffID = 15, minIlvl = 302, loot = { 305, 308, 311, 315 }, vault = 311, minsPerBoss = 22, queue = "premade", queueShare = 0.25, drops = 0.2, approxVault = true },
-      { key = "mythic", label = "Mythic raid", diffID = 16, minIlvl = 316, loot = { 318, 321, 324, 344 }, vault = 324, minsPerBoss = 30, drops = 0.2, approxVault = true },
+      { key = "lfr",    label = "Raid Finder", diffID = 17, minIlvl = 276, loot = { 279, 282, 285, 289 }, vault = 292, minsPerBoss = 9, queue = "finder", queueShare = 0.5, drops = 0.2 },
+      { key = "normal", label = "Normal raid", diffID = 14, minIlvl = 288, loot = { 292, 295, 298, 302 }, vault = 305, minsPerBoss = 17, queue = "premade", queueShare = 0.25, drops = 0.2 },
+      { key = "heroic", label = "Heroic raid", diffID = 15, minIlvl = 302, loot = { 305, 308, 311, 315 }, vault = 318, minsPerBoss = 22, queue = "premade", queueShare = 0.25, drops = 0.2 },
+      { key = "mythic", label = "Mythic raid", diffID = 16, minIlvl = 316, loot = { 318, 321, 324, 344 }, vault = 334, minsPerBoss = 30, drops = 0.2 },
     },
   },
 
