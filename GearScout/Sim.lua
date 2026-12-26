@@ -345,6 +345,14 @@ function Sim:ProfileLabel(p) return PROFILE_LABEL[p] or "multi-target" end
 ---------------------------------------------------------------------------
 local infoCache = {}
 
+-- "Equip: Increases item level to a minimum of 331 in Arenas, Battlegrounds, and War Mode." does nothing
+-- outside PvP, so it isn't a special effect.
+function Sim.IsPvPLine(text)
+  local l = tostring(text or ""):lower()
+  return l:find("item level", 1, true) and (l:find("arena", 1, true) or l:find("battleground", 1, true)
+    or l:find("war mode", 1, true)) and true or false
+end
+
 -- Scan tooltip lines: effect text (Equip:/Use:/Chance on hit:), Use: text and PvP markers.
 local function ScanLines(data)
   local f = { hasEffect = false, hasUse = false, pvp = false }
@@ -355,7 +363,9 @@ local function ScanLines(data)
   for _, line in ipairs(data.lines) do
     local text = line and Strip(line.leftText)
     if text and text ~= "" then
-      if StartsWith(text, fUse) then
+      if Sim.IsPvPLine(text) then
+        f.pvp = true
+      elseif StartsWith(text, fUse) then
         f.hasEffect, f.hasUse = true, true
       elseif StartsWith(text, fEquip) or StartsWith(text, fProc) then
         f.hasEffect = true
@@ -920,6 +930,29 @@ local function Copy(L)
   return c
 end
 
+-- A worn item whose effect can't be valued keeps its slot, unless it's clearly outclassed: it has the wrong
+-- main stat for the spec, or something in `items` for that slot is 13+ item levels higher (not trinkets:
+-- their effects can be worth more than the levels). Sets e.open for this context.
+local OUTCLASS_ILVL = 13
+local PRIMS = { "str", "agi", "int" }
+local function MarkLocks(ctx, eq, items)
+  for pos, e in pairs(eq) do
+    if e.info.check then
+      local st, other = e.info.stats or {}, false
+      for _, k in ipairs(PRIMS) do if k ~= ctx.primKey and (st[k] or 0) > 0 then other = true end end
+      e.open = other and (st[ctx.primKey] or 0) == 0
+      if not e.open and e.info.equipLoc ~= "INVTYPE_TRINKET" then
+        for _, it in ipairs(items or {}) do
+          if it ~= e and not it.info.pending and (it.ilvl or 0) >= (e.ilvl or 0) + OUTCLASS_ILVL then
+            for _, p in ipairs(SearchPositions(it, ctx)) do if p == pos then e.open = true end end
+          end
+        end
+      end
+    end
+  end
+end
+local function Locks(e) return e and e.pos0 and e.info.check and not e.open and true or false end
+
 -- Place `it` at `pos`. Returns the new loadout, or nil if it would displace a locked special-effect item.
 local function Apply(L, it, pos, ctx)
   local L2 = {}
@@ -927,12 +960,12 @@ local function Apply(L, it, pos, ctx)
     if x ~= it then L2[p] = x end
   end
   local displaced = L[pos]
-  if displaced and displaced ~= it and displaced.pos0 and displaced.info.check then return nil, true end
+  if displaced ~= it and Locks(displaced) then return nil, true end
   L2[pos] = it
   if pos == 16 and TWO_HAND[it.info.equipLoc] then
     local oh = L2[17]
     if oh and not (ctx.tg and oh.info.equipLoc == "INVTYPE_2HWEAPON" and it.info.equipLoc == "INVTYPE_2HWEAPON") then
-      if oh.pos0 and oh.info.check then return nil, true end
+      if Locks(oh) then return nil, true end
       L2[17] = nil
     end
   end
@@ -1017,6 +1050,7 @@ function Sim:ItemDelta(link, profile)
     if eq[pos] and eq[pos].link == link then return nil end -- already wearing it
   end
   ResolveSet(ctx, eq, { it })
+  MarkLocks(ctx, eq, { it })
   local tot0, tier0 = Eval(ctx, eq)
   local pct, pos, blocked = BestPlacement(ctx, eq, tot0, tier0, it)
   if info.check then
@@ -1030,7 +1064,9 @@ function Sim:ItemDelta(link, profile)
   if not pct then
     if blocked then
       local p = WornLowest(eq, it, ctx)
-      return nil, SLOT_NAME[p or positions[1]], true
+      local worn
+      for _, q in ipairs(positions) do if Locks(eq[q]) then worn = eq[q].info.name end end
+      return nil, SLOT_NAME[p or positions[1]], true, { reasons = {}, worn = worn or "off hand" }
     end
     return nil
   end
@@ -1080,8 +1116,7 @@ local function Lin(ctx, it)
 end
 
 local function SlotLocked(eq, pos)
-  local e = eq[pos]
-  return e and e.info.check and true or false
+  return Locks(eq[pos])
 end
 
 -- Every item you could wear (worn items are ordinary pool members: they may move or be put back).
@@ -1099,7 +1134,7 @@ local function BuildPool(ctx, eq, bags)
   end
   for _, p in ipairs(POS_ORDER) do
     local e = eq[p]
-    if e and not e.info.check then add(e) end
+    if e and not Locks(e) then add(e) end
   end
   for _, it in ipairs(bags.all) do
     if not (it.info.pending) then add(it) end
@@ -1333,6 +1368,7 @@ end
 -- Full optimisation. Returns { L, score, ctx, eq, pool, posCands, tot0, tier0, ... }
 local function Optimize(ctx, eq, bags)
   ResolveSet(ctx, eq, bags.all)
+  MarkLocks(ctx, eq, bags.all)
   local pool = BuildPool(ctx, eq, bags)
   local posCands, lin = BuildCands(ctx, eq, pool)
   local tot0, tier0 = Eval(ctx, eq)
@@ -1628,6 +1664,25 @@ function Sim:BestGear(specID, profile, opts)
     end
   end
 
+  -- slots held by a worn item whose effect can't be valued: point out the higher item you carry
+  for _, pos in ipairs(POS_ORDER) do
+    local e = eq[pos]
+    if Locks(e) and not byPos[pos] then
+      local best
+      for _, it in ipairs(bags.all) do
+        if not it.info.check and not it.info.pending and not chosen[it] and PosOK(it, pos, ctx)
+          and (it.ilvl or 0) > (e.ilvl or 0) and (not best or it.ilvl > best.ilvl) then best = it end
+      end
+      if best then
+        local s = SwapEntry(pos, best, e)
+        s.check, s.blocked, s.pct = true, true, nil
+        s.reason = "can't value the effect on your equipped " .. tostring(e.info.name or "item")
+        swaps[#swaps + 1] = s
+        byPos[pos] = s
+      end
+    end
+  end
+
   table.sort(swaps, function(a, b)
     if (a.check and true or false) ~= (b.check and true or false) then return not a.check end
     local sa = (a.slot == 17 and a.withSlot) and 16.5 or a.slot
@@ -1842,7 +1897,7 @@ function Sim:EquipAll(result, opts)
   local includeCheck = (opts and opts.includeCheck ~= nil) and opts.includeCheck or (db and db.simIncludeCheck) or false
   local steps = {}
   for _, s in ipairs(result and result.swaps or {}) do
-    if s.to and not s.removed and not s.flip and (not s.check or includeCheck) then steps[#steps + 1] = s end
+    if s.to and not s.removed and not s.flip and (not s.check or (includeCheck and not s.blocked)) then steps[#steps + 1] = s end
   end
   table.sort(steps, function(a, b)
     if (a.fromSlot and true or false) ~= (b.fromSlot and true or false) then return not a.fromSlot end
@@ -2147,7 +2202,9 @@ local function TipFor(link)
   local est = est1 or est2
   if check or check2 then
     local why = (est1 and est1.reason) or (est2 and est2.reason)
-    line = { "GearScout: special effect, check yourself" .. (why and (" (" .. why .. ")") or ""), 1, 0.82, 0.3 }
+    local worn = (est1 and est1.worn) or (est2 and est2.worn)
+    line = worn and { "GearScout: check yourself (can't value the effect on your equipped " .. worn .. ")", 1, 0.82, 0.3 }
+      or { "GearScout: special effect, check yourself" .. (why and (" (" .. why .. ")") or ""), 1, 0.82, 0.3 }
   elseif st or aoe then
     local a, b = st or 0, aoe or 0
     if est and est.baseOnly then
@@ -2226,7 +2283,7 @@ function Sim:PrintSim()
   for _, s in ipairs(res.swaps) do
     local detail
     if s.removed then detail = "removed (two-hander)"
-    elseif s.check then detail = "special effect, check yourself (" .. tostring(s.reason or "effect can't be valued") .. ")"
+    elseif s.check then detail = (s.blocked and "check yourself (" or "special effect, check yourself (") .. tostring(s.reason or "effect can't be valued") .. ")"
     elseif s.baseOnly then detail = fmt("%+.1f%% upgrade even before its effect", s.pct or 0)
     else
       detail = fmt("%s%+.1f%%", s.estimate and "~" or "", s.pct or 0)

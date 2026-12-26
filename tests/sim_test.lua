@@ -1073,6 +1073,47 @@ do
   restore()
 end
 
+-- worn items whose effect can't be valued: Sam's PvP staff vs. spear, outclassed items, real locks ----
+do
+  local savedEq = {}
+  for p = 1, 17 do savedEq[p] = equipped[p] end
+  local PVP = "Equip: Increases item level to a minimum of 331 in Arenas, Battlegrounds, and War Mode."
+  local ODD = "Equip: Your spells sometimes summon a confused goose."
+  local function swapFor(link) for _, s in ipairs(Sim:BestGear(nil, "st").swaps) do if s.to == link then return s end end end
+  local function tipText(link) local l = tip(link) return l and l[1] and l[1][1] or "" end
+  equip(17, nil); clearBags()
+  -- same main stat, so only the PvP line could lock it
+  equip(16, mk("Venomous Aspirant's Stave", "INVTYPE_2HWEAPON", 2, 10, 263, stats(300, 10, 66, 10, 78), { lines = { PVP } }))
+  local spear = mk("Splinterthorn Spear", "INVTYPE_2HWEAPON", 2, 6, 270, stats(420, 10, 77, 10, 84), { lines = { "Upgrade Level: Veteran 3/6" } })
+  bag(spear); Sim:Invalidate()
+  local s = swapFor(spear)
+  ok(s and not s.check and s.pct > 0, "PvP item level line doesn't lock the slot")
+  ok(tipText(spear):find("%+") and not tipText(spear):find("check yourself"), "spear tooltip shows its gain: " .. tipText(spear))
+  -- a real unknown effect, small item level gap: still locked, but shown and blamed on the worn item
+  equip(16, mk("Goose Stave", "INVTYPE_2HWEAPON", 2, 10, 263, stats(300, 10, 66, 10, 78), { lines = { ODD } })); Sim:Invalidate()
+  s = swapFor(spear)
+  ok(s and s.check and s.blocked and s.reason:find("Goose Stave"), "locked slot is listed as check yourself")
+  ok(tipText(spear):find("equipped Goose Stave"), "tooltip blames the worn item: " .. tipText(spear))
+  -- 13+ item levels higher: outclassed
+  clearBags(); local big = mk("Big Spear", "INVTYPE_2HWEAPON", 2, 6, 285, stats(520, 10, 77, 10, 84)); bag(big); Sim:Invalidate()
+  s = swapFor(big); ok(s and not s.check and s.pct > 0, "22 item levels higher replaces it")
+  -- wrong main stat: outclassed at any level
+  local agi = stats(0, 10, 66, 10, 78); agi.ITEM_MOD_INTELLECT_SHORT = nil; agi.ITEM_MOD_AGILITY_SHORT = 432
+  equip(16, mk("Agility Goose Stave", "INVTYPE_2HWEAPON", 2, 10, 263, agi, { lines = { ODD } }))
+  clearBags(); bag(spear); Sim:Invalidate()
+  s = swapFor(spear); ok(s and not s.check, "wrong main stat never locks the slot")
+  -- trinkets keep their slot whatever the item level
+  equip(16, savedEq[16]); equip(17, savedEq[17]); clearBags()
+  local t13, t14 = equipped[13], equipped[14]
+  equip(13, mk("Goose Charm", "INVTYPE_TRINKET", 4, 0, 263, stats(10, 0, 0, 0, 0), { lines = { ODD } }))
+  equip(14, mk("Goose Totem", "INVTYPE_TRINKET", 4, 0, 263, stats(10, 0, 0, 0, 0), { lines = { ODD } }))
+  local tr = mk("Plain Charm", "INVTYPE_TRINKET", 4, 0, 285, stats(200, 50, 50, 50, 50)); bag(tr); Sim:Invalidate()
+  s = swapFor(tr); ok(s and s.check and s.blocked, "trinkets stay locked, but are listed")
+  equip(13, t13); equip(14, t14)
+  for p = 1, 17 do equipped[p] = savedEq[p] end
+  clearBags(); Sim:Invalidate()
+end
+
 -- crests: slots Best gear replaces are not upgraded; the bag item is (or is suggested instead) ------
 do
   local savedEq = {}

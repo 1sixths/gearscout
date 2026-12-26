@@ -1,4 +1,4 @@
-# GearScout by Sixths (v0.6.9) — weekly ilvl planner for WoW Midnight
+# GearScout by Sixths (v0.6.10) — weekly ilvl planner for WoW Midnight
 
 Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Manual: copy the `GearScout` folder into `World of Warcraft/_retail_/Interface/AddOns/`, then type `/gsc`.
 
@@ -10,6 +10,10 @@ Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Ma
 - Sorts: Recommended (vault goals first, then best per hour), Time, Biggest upgrade, Upgrade/hour.
 - "Minutes I have today" + **Plan it** stars (★) the best set of tasks that fits your time.
 - Bountiful Delves fold in getting a Coffer Key first when you don't have one, using the fastest shard source.
+
+## New in v0.6.10
+- Best gear no longer treats the PvP item level line ("Increases item level to a minimum of ... in Arenas") as a special effect. Worn PvP gear with that line was blocking upgrades in its slot.
+- A worn item whose effect can't be valued no longer holds its slot when it has the wrong main stat, or when you carry something 13+ item levels higher (except trinkets). When a slot is still held, Best gear and tooltips say which worn item is the reason.
 
 ## New in v0.6.9
 - Weekly quests first: a "Pick up your weekly quests" task for Trailing Xal'atath and Unity Against the Void, with one waypoint and a suggested Unity option (Prey or Delves) that overlaps your plan. Matching tasks say "Also counts for..." with your progress and get credit for the reward. Reminds you to turn them in.

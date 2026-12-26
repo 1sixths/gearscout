@@ -240,6 +240,7 @@ function Effects:ParseData(data)
   local lastUse
   for _, line in ipairs(data.lines) do
     local text = line and Strip(line.leftText)
+    if text and ns.Sim and ns.Sim.IsPvPLine and ns.Sim.IsPvPLine(text) then text = nil end -- PvP only
     if text and text ~= "" then
       local trigger, body
       if StartsWith(text, fEquip) then trigger, body = "equip", text:sub(#fEquip + 1)

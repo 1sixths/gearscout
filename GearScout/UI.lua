@@ -1090,7 +1090,7 @@ function UI:LayoutBestGear()
 
   local actionable = 0
   for _, sw in ipairs(res.swaps) do
-    if sw.to and not sw.removed and (not sw.check or db.simIncludeCheck) then actionable = actionable + 1 end
+    if sw.to and not sw.removed and (not sw.check or (db.simIncludeCheck and not sw.blocked)) then actionable = actionable + 1 end
   end
   local why
   if InCombatLockdown and InCombatLockdown() then why = "You can't change gear in combat."
@@ -1108,7 +1108,7 @@ function UI:LayoutBestGear()
         line = fmt("%s: %s removed (two-hander)", sw.slotName or "?", tostring(sw.fromName or "item"))
         self:Text(line, "r12", C.dim, 16, 2)
       elseif sw.check then
-        line = fmt("%s: %s %s > %s %s   special effect, check yourself%s", sw.slotName or "?",
+        line = fmt("%s: %s %s > %s %s   " .. (sw.blocked and "check yourself" or "special effect, check yourself") .. "%s", sw.slotName or "?",
           tostring(sw.fromName or "empty"):sub(1, 22), sw.fromIlvl and ("(" .. sw.fromIlvl .. ")") or "",
           tostring(sw.name or "?"):sub(1, 22), "(" .. tostring(sw.toIlvl or "?") .. ")",
           sw.reason and (" (" .. sw.reason .. ")") or "")
