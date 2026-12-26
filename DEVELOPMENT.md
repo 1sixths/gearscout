@@ -1,6 +1,6 @@
 # GearScout: developer notes
 
-This file is for whoever works on GearScout next. In practice that's a new Claude chat in Sam's GearScout project. Read it before you change anything. When you ship a version, update **Status** and **Next up** at the bottom.
+This file is for whoever works on GearScout next. In practice that's a new Claude chat in Sam's GearScout project. Read it before you change anything. When you ship a version, update **Status** and **Next up** at the bottom. Sam's handoff doc (goals, history, roadmap): https://claude.ai/artifact/GNcX3zpnJRjNCgM6FbbKNL
 
 ## What GearScout is
 A retail World of Warcraft (Midnight, Interface 120107) addon by Sixths (Sam). It plans each week's item-level upgrades:
