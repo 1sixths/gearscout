@@ -8,7 +8,12 @@ ns.HelpData = {
     ["delve"] = {
       what = "A Delve is a short solo or small-group dungeon with scaling difficulty tiers. Finishing one gives gear and counts toward the World row of your Great Vault.",
       where = "Use a Delve entrance on the world map. Bountiful Delves are marked with a glowing stone door icon.",
-      tip = "Gear at the end needs a Bountiful Delve plus a Restored Coffer Key. Without a key you still get Vault credit.",
+      tip = "End gear needs a Bountiful Delve plus a Restored Coffer Key. Save keys for Tier 8, where the chest is best. Without a key you still get Vault credit.",
+    },
+    ["delve_regular"] = {
+      what = "A regular Delve for your weekly quest. You don't need a Coffer Key for it.",
+      where = "Pick a Delve entrance on the world map without the glowing Bountiful icon.",
+      tip = "Do the highest tier you're comfortable with. In a Bountiful Delve under Tier 8, DON'T USE YOUR KEY.",
     },
     ["prey_"] = {
       what = "A Prey hunt is a solo quest where you track down and fight a dangerous elite who also hunts you. Harder difficulties drop better gear.",
@@ -108,7 +113,7 @@ ns.HelpData = {
     ["labyrinth"] = {
       what = "The Labyrinth of Kindo'jan is a very large Delve with nine chambers and a final boss. It is built for one to five players.",
       where = "The quest starts at Tokka's Landing on the Coiled Isle. The Labyrinth entrance is in Eversong Woods.",
-      tip = "Bountiful Coffers inside need Restored Coffer Keys. Wiki and guides disagree on how chambers count for the Vault.",
+      tip = "Bountiful Coffers inside need Restored Coffer Keys: only spend them on Tier 8+. Wiki and guides disagree on how chambers count for the Vault.",
     },
     ["labyrinth_myth"] = {
       what = "Wah'du gives six quests per character, each worth one Mythical Soul Fragment. Three fragments buy a Myth item, so you can get two in total.",
@@ -187,12 +192,12 @@ ns.HelpData = {
     ["Bountiful"] = {
       what = "A Bountiful Delve has a locked chest at the end of your first run each day. It holds the best Delve gear, but only if you have a Restored Coffer Key.",
       where = "Look on the world map for the delve with a glowing stone door icon. One delve in each zone is Bountiful per day.",
-      tip = "You can finish the delve without a key, but the chest will stay locked. Earn a key before you start.",
+      tip = "You can finish the delve without a key, but the chest will stay locked. Under Tier 8, leave it locked: DON'T USE YOUR KEY. The best chest gear starts at Tier 8.",
     },
     ["Coffer Key"] = {
       what = "A Restored Coffer Key opens the Bountiful chest at the end of a Delve. You make one from Coffer Key Shards, which drop from many activities.",
       where = "Collect shards from rare enemies, world quests, weekly quests and Prey hunts. Naleidea Rivergleam sells 2 keys a week at Delver's Journey rank 6.",
-      tip = "Shards you can earn each week are capped, so spend keys regularly. Shop keys do not count against the cap.",
+      tip = "Shards you can earn each week are capped. Save keys until you can do Tier 8, then use them there. Shop keys do not count against the cap.",
     },
     ["Great Vault"] = {
       what = "The Great Vault is a weekly chest. Raids, dungeons and world activities fill three rows, and each row unlocks up to three item choices for you to pick from.",
@@ -221,8 +226,8 @@ ns.HelpData = {
     },
     ["Delve"] = {
       what = "A Delve is a short scenario for one to five players, with a companion who fights alongside you. Higher tiers are harder and give better rewards.",
-      where = "Use Delve entrances on the world map. Look for the Bountiful one for end chest loot.",
-      tip = "Start at a low tier and move up as your item level grows. The best Delve gear stops improving past Tier 8.",
+      where = "Use Delve entrances on the world map. At Tier 8, look for the Bountiful one for end chest loot.",
+      tip = "Do the highest tier you're comfortable with, up to Tier 8, where gear stops improving. Under Tier 8, DON'T USE YOUR KEY.",
     },
     ["T8 Delve"] = {
       what = "Tier 8 is the highest Delve level where the end chest loot keeps getting better. Higher tiers add more difficulty but not better chest gear.",

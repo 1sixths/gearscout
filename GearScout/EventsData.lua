@@ -159,13 +159,13 @@ ns.Data.tier = {
 -- Weekly meta quests from the Silvermoon hub. Quest IDs are from Sam's own testing log (2026-12-26);
 -- Trailing Xal'atath: https://wowcosmos.com/quests/98172/ (one source says it runs every other week).
 -- match = task ids (Lua patterns) that advance the quest; title = also required in the task's title.
-local DELVES = { { "^delve$" }, { "^labyrinth" }, { "^vault_world", "Delve" } }
+local DELVES = { { "^delve$" }, { "^labyrinth" }, { "^vault_world", "Delve" }, { "^delve_regular$" } }
 local DUNGEONS = { { "^dng_" }, { "^mplus" }, { "^vault_dungeon" } }
 ns.Data.weeklies = {
   { key = "xal", id = 98172, name = "Trailing Xal'atath", npc = "Vereesa Windrunner", npcID = 270465, approx = true,
     reward = "a Spark of Tides and an Apex Cache", runs = 5, -- runs: rough guess for 100 Fading Voidwhispers
     how = "100 Fading Voidwhispers from Delves, dungeons, treasures and rares",
-    match = { DELVES[1], DELVES[2], DELVES[3], DUNGEONS[1], DUNGEONS[2], DUNGEONS[3] } },
+    match = { DELVES[1], DELVES[2], DELVES[3], DELVES[4], DUNGEONS[1], DUNGEONS[2], DUNGEONS[3] } },
   { key = "unity", id = 93744, name = "Unity Against the Void", npc = "Lady Liadrin", reward = "an Apex Cache",
     options = {
       { id = 93910, key = "prey", name = "Prey", match = { { "^prey_" }, { "^agmera_farm" }, { "^vault_world", "Prey" } } },

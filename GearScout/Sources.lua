@@ -435,9 +435,9 @@ local function AnyFlagged(ids)
   return false
 end
 
--- Avg-ilvl value of one Coffer Key Shard (a key = one Bountiful Delve's loot).
+-- Avg-ilvl value of one Coffer Key Shard (a key = one Tier 8 Bountiful chest, now or once you can do it).
 function GS:ShardValue()
-  local tier = self:BestDelveTier(true)
+  local tier = self:KeyTier()
   local loot = self:IlvlOf("delve_" .. tier.tier, tier.loot)
   return ToAvg(self:ItemGain(loot)) / D.keys.shardsPerKey
 end
@@ -513,13 +513,19 @@ function GS:AddLabyrinthTask(tasks)
   local gl, learned = self:IlvlOf("labyrinth", loot)
   local m, own = self:TimeOf("labyrinth", L.mins or 45)
   local v, parts = RewardValue(self, gl, 0, L.crests)
-  tasks[#tasks + 1] = Eff({
+  local t = {
     id = "labyrinth", cat = "loot", title = L.label, mins = m, solo = true, approx = L.approx and not learned,
     learned = learned, timingNote = own and "your avg" or nil, value = v,
     detail = fmt("%s%s%s", L.zone and (L.zone .. ". ") or "",
       #parts > 0 and ("Rewards " .. table.concat(parts, ", ") .. ".") or "Rewards not modelled yet.",
       L.note and (" " .. L.note) or ""),
-  })
+  }
+  if L.keyRequired and not self:KeysWorthIt() and self.AddHidden then
+    local kt, at = self:KeyTier()
+    self.AddHidden(tasks, t, fmt("Its chests need Coffer Keys: save them for Tier %d (item level %d+).", kt.tier, at))
+    return
+  end
+  tasks[#tasks + 1] = Eff(t)
 end
 
 -- Wah'du's Mythical Soul Fragments: six per character, three buy one Myth item of your choice.
@@ -653,7 +659,7 @@ function GS:AddAztarecTask(tasks)
   local t = { id = "aztarec", cat = "loot", solo = true, mins = v.mins, value = value, approx = true,
     title = fmt("Azta'rec (%s): %d Hero%s crests", hard and "??" or "?", v.hero, v.myth and fmt(" + %d Myth", v.myth) or ""),
     detail = "One time per character, in Venomfall Deeps on the north side of the Coiled Isle. "
-      .. (hard and "Opens after a Tier 10 Delve with a life left." or "Opens after a Tier 7 Delve with a life left.")
+      .. (hard and "Opens after a Tier 10 Delve with a life left." or "Opens after a Tier 7 Delve with a life left (non-bountiful, or DON'T USE YOUR KEY).")
       .. " Group kills count." }
   if not self:Ok(v.minIlvl) and self.AddHidden then
     self.AddHidden(tasks, t, fmt("Usually needs ilvl %d+ (you're %.0f).", v.minIlvl, self.avg))
@@ -729,12 +735,14 @@ function GS:UnityPicks()
   local out = {}
   local p = self:BestPrey()
   local hunts = p and self:WeeklyLeft("prey_" .. p.key, p.lootLimit) or 0
-  local keys = self.keys and self.keys.available or 0
+  local keysOk = self:KeysWorthIt()
+  local keys = keysOk and self.keys and self.keys.available or 0
   local row = self.vault and self.vault.world
   local slotsLeft = false
   for _, s in ipairs(row and row.slots or {}) do if not s.unlocked then slotsLeft = true end end
   local prey = p and { "Prey", hunts > 0 and fmt("%d %s hunt%s still give gear", hunts, p.key, hunts == 1 and "" or "s") or "counts for the World vault" }
   local delves = { "Delves", keys > 0 and fmt("you have %d key%s", keys, keys == 1 and "" or "s") or slotsLeft and "fills your World vault" or "quick to do solo" }
+  if not keysOk then delves[1] = "Delves (non-bountiful, or DON'T USE YOUR KEY)" end
   if prey and (hunts > 0 or keys == 0) then out = { prey, delves } else out = { delves, prey or nil } end
   if not self.db.soloOnly then out[#out + 1] = { "Dungeons" } end
   return out
@@ -753,6 +761,7 @@ function GS:AddWeeklyTasks(tasks)
           o[1][2] and (", " .. o[1][2]) or "", o[2] and o[2][1] or "World Quests")
       else
         pick[#pick + 1] = fmt("%s (%s)%s: %s. Gives %s", w.name, w.npc, sure and "" or ", if offered", w.how, w.reward)
+          .. (self:KeysWorthIt() and "" or fmt(". Delves under Tier %d: non-bountiful, or DON'T USE YOUR KEY", D.keys.minTier))
       end
     elseif state == "ready" then
       turn[#turn + 1] = fmt("%s to %s: %s", w.options and (w.name .. " (" .. (q.name or "?") .. ")") or w.name, w.npc, w.reward)
@@ -770,8 +779,31 @@ function GS:AddWeeklyTasks(tasks)
   end
 end
 
+-- Below the key tier the Bountiful task is only a note. If a weekly quest wants Delves and the World vault
+-- doesn't already ask for one, add a regular Delve so the quest still has a task.
+function GS:AddWeeklyDelve(tasks)
+  if self:KeysWorthIt() then return end
+  for _, t in ipairs(tasks) do
+    if t.id:find("^vault_world") and (t.title or ""):find("Delve", 1, true) then return end
+  end
+  for _, w in ipairs(D.weeklies or {}) do
+    local state, q = self:WeeklyState(w)
+    for _, m in ipairs(state == "on" and q.match or {}) do
+      if m[1] == "^delve_regular$" then
+        local tier = self:BestDelveTier(true)
+        local mins, own = self:DelveMins(tier)
+        tasks[#tasks + 1] = Eff({ id = "delve_regular", cat = "loot", solo = true, mins = mins, value = 0,
+          timingNote = own and "your avg" or nil, title = fmt("T%d Delve (non-bountiful)", tier.tier),
+          steps = { GS.NO_KEY, self:DelveWhy(tier) } })
+        return
+      end
+    end
+  end
+end
+
 -- Tasks that advance a weekly quest in your log get a share of its reward.
 function GS:ApplyWeeklies(tasks)
+  self:AddWeeklyDelve(tasks)
   for _, w in ipairs(D.weeklies or {}) do
     local state, q, left, text = self:WeeklyState(w)
     if state == "on" and q.match then

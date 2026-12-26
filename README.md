@@ -1,4 +1,4 @@
-# GearScout by Sixths (v0.6.10) — weekly ilvl planner for WoW Midnight
+# GearScout by Sixths (v0.6.11) — weekly ilvl planner for WoW Midnight
 
 Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Manual: copy the `GearScout` folder into `World of Warcraft/_retail_/Interface/AddOns/`, then type `/gsc`.
 
@@ -9,7 +9,13 @@ Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Ma
 - Vault tasks use "best pick of all vault options", so a 2nd/3rd slot is valued as extra choice.
 - Sorts: Recommended (vault goals first, then best per hour), Time, Biggest upgrade, Upgrade/hour.
 - "Minutes I have today" + **Plan it** stars (★) the best set of tasks that fits your time.
-- Bountiful Delves fold in getting a Coffer Key first when you don't have one, using the fastest shard source.
+- Bountiful Delves (Tier 8) fold in getting a Coffer Key first when you don't have one, using the fastest shard source. Below Tier 8 it tells you to save your keys.
+
+## New in v0.6.11
+- Coffer Keys are only suggested once Tier 8 Delves are in reach (item level 283, or once you've finished a Tier 8 this week). Before that you get a "Save your Coffer Keys for Tier 8" note, and the Labyrinth is left out because its chests need keys too.
+- Every Delve step under Tier 8 says non-bountiful and "DON'T USE YOUR KEY", in the planner and on the tracker.
+- Delves aim for the highest tier you're comfortable with, up to Tier 8. A lower tier says why: your item level, and when Tier 8 opens. Finishing a higher tier this week counts too.
+- Key shards are valued toward a Tier 8 chest, even while your gear is lower.
 
 ## New in v0.6.10
 - Best gear no longer treats the PvP item level line ("Increases item level to a minimum of ... in Arenas") as a special effect. Worn PvP gear with that line was blocking upgrades in its slot.

@@ -57,6 +57,7 @@ SavedVariables: `GearScoutDB`. Progress, skips and probe data are stored per cha
 - **Gear rewards.** Prey and cache gear arrives when the chest is opened, not at quest turn-in.
 - **Catalyst** keeps the converted item's stats.
 - **Sam's Catalyst rule.** Never suggest a conversion that doesn't complete a set bonus. 2-set only with Hero+ pieces (or once Catalyst Unbound is earned); otherwise wait for all four.
+- **Sam's Coffer Key rule.** Never suggest a key under Tier 8. Any Delve step under Tier 8 must say non-bountiful or DON'T USE YOUR KEY. Aim for the highest comfortable tier; go lower only for a reason such as item level, and say it.
 - **Map data depends on where you stand.** Voidstorm isn't under the Quel'Thalas continent map from inside. Use the fixed list `Data.worldQuestMaps`.
 - **Worn items can lock a slot.** A worn item with an effect we can't value blocks replacements. Always say which worn item is the reason, and never call an Equip: line an effect if it only works in PvP.
 - **Never guess IDs.** Achievement IDs in a series aren't consecutive (Champion of the Mist is 62412, 62413 is a story achievement, Hero is 62414). Look each one up, or match by name in game.
@@ -85,7 +86,8 @@ Sixths Scout Helper uploads the saved file (`GearScout.lua`) to the Cloudflare D
 - Useful commands: `/gsc sim`, `/gsc compare`, `/gsc effects [item]`, `/gsc weights`, `/gsc learned`, `/gsc weekly`, `/gsc slack <n>`, `/gsc resetweek`.
 
 ## Status
-- **v0.6.10** (2026-12-26). Offline tests pass; **nothing since v0.6.3 is confirmed in game**. Fixes Best gear saying "Nothing you carry beats what you wear" while Sam's Feral druid wore a 263 Intellect PvP staff and carried a 285 Agility spear (reproduced in tests). `MarkLocks`/`Locks` decide when a worn item keeps its slot.
+- **v0.6.11** (2026-12-26). Offline tests pass; **nothing since v0.6.3 is confirmed in game**. Sam's Coffer Key rule: `KeysWorthIt`/`KeyTier` (`D.keys.minTier` = 8) gate every key suggestion, `NO_KEY` and `DelveWhy` are the steps on lower tiers, `ClearedDelve` lets a tier finished this week count, `AddWeeklyDelve` gives a Delve weekly a task when nothing else does.
+- v0.6.10 fixes Best gear saying "Nothing you carry beats what you wear" while Sam's Feral druid wore a 263 Intellect PvP staff and carried a 285 Agility spear (reproduced in tests). `MarkLocks`/`Locks` decide when a worn item keeps its slot.
 - v0.6.9 adds weekly quests (`Data.weeklies`, `WeeklyState`, `ApplyWeeklies`) and the single hardest-first Prey task (`BestPrey`).
 - v0.6.8 fixes two things Sam hit on his druid in v0.6.7: the active world quest vanished when he reached Voidstorm (quests were searched from the player's own continent; likely cause, not confirmed by a log), and a non-Season 2 set piece counted as tier (1/4).
 - v0.6.8 also adds waypoints (`WayFor`/`SetWaypoint`, `Data.waypoints`) and the sticky active task (`KeepActive`/`NoteActive`).
@@ -95,7 +97,8 @@ Sixths Scout Helper uploads the saved file (`GearScout.lua`) to the Cloudflare D
 
 ## Next up
 Each of these needs Sam's OK first.
-1. **Confirm v0.6.4 to v0.6.10 in game.** Read Sam's log first: the `season` line shows what the game reported.
+1. **Confirm v0.6.4 to v0.6.11 in game.** Read Sam's log first: the `season` line shows what the game reported.
+   - Delves on a character under item level 283: no key task, "Save your Coffer Keys" note, vault Delves say non-bountiful, and the tracker shows DON'T USE YOUR KEY.
    - Equip all should settle in one click, with no trinket flip.
    - Tracker menu, collapse toggles and the help popups.
    - Vendor list should no longer show Keepsake, Shroud of Cooperation, Wrap of Unity or Draenic Philosopher's Stone.

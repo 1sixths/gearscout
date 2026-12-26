@@ -35,7 +35,7 @@ ns.Data = {
     { tier = 7,  loot = 292, vault = 302, minIlvl = 283, mins = 15 },
     { tier = 8,  loot = 295, vault = 305, minIlvl = 288, mins = 16 },
     { tier = 11, loot = 295, vault = 305, minIlvl = 308, mins = 22,
-      note = "T11 Bountiful also drops an Ascendant Venomstone." },
+      note = "T11 is optional: same gear and Vault reward as T8, plus Hero crests and an Ascendant Venomstone from a Bountiful one." },
   },
 
   -- Prey hunts. End-of-hunt loot is limited to 2 per week per difficulty.
@@ -52,7 +52,7 @@ ns.Data = {
     "Disarm traps and click the red Anguish on the way; finish the world quest if you still need progress",
     "Keep looted traps for ambushes: using one on your target makes it flee",
     "Loot the Anguish it leaves behind after an ambush",
-    "Nightmare: an Afflicted Soul (Tier 6+ Bountiful Delves) speeds up the hunt and adds a Champion item once a week",
+    "Nightmare: an Afflicted Soul (Tier 6+ Bountiful Delves; under Tier 8 DON'T USE YOUR KEY) speeds up the hunt and adds a Champion item once a week",
   },
 
   -- Ritual Sites: World-row vault credit only (loot not modelled).
@@ -102,6 +102,7 @@ ns.Data = {
   caches = { label = "Weekly pinnacle caches", loot = 279, count = 2, mins = 20, approx = true },
 
   keys = {
+    minTier = 8, -- never suggest spending a key below this tier: the chest gets better up to here
     shardsPerKey = 100,
     weeklyShardCap = 600,
     shardCurrencyName = "Coffer Key Shard",

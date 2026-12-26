@@ -296,6 +296,59 @@ t = find("prey_nightmare"); ok(t.notes and table.concat(t.notes, " "):find("Nigh
 flagged[94446] = true; t = find("prey_nightmare"); ok(not table.concat(t.notes or {}, " "):find("Nightmarish Task"), "flute note gone once done")
 flagged = {}
 
+-- Coffer Keys: only at Tier 8+, and every lower Delve step says so
+local realCur = GS.CurrencyInfo
+local keysHeld = 2
+GS.CurrencyInfo = function(self, name)
+  if name == D.keys.keyCurrencyName then return { quantity = keysHeld, cap = 0, earned = 0, found = true } end
+  return realCur(self, name)
+end
+local function text(x) return table.concat({ x.title or "", x.detail or "", table.concat(x.steps or {}, " "), table.concat(x.notes or {}, " ") }, " ") end
+local function atIlvl(v) reset(); avg = v; allSlots(v); return GS:BuildTasks() end
+for _, v in ipairs({ 240, 262, 270, 275, 282 }) do
+  for _, held in ipairs({ 0, 2 }) do
+    keysHeld = held
+    local seen = 0
+    for _, x in ipairs(atIlvl(v)) do
+      if not x.hidden then
+        ok(not x.title:find("Bountiful"), v .. ": no Bountiful task: " .. x.title)
+        if x.id:find("^vault_world") and x.title:find("Delve") then
+          seen = seen + 1
+          ok(x.title:find("non%-bountiful", 1) and x.steps[1]:find("DON'T USE YOUR KEY") and x.steps[2]:find("T8 opens at 283"), v .. ": warned: " .. text(x))
+        end
+        ok(x.id ~= "labyrinth", v .. ": Labyrinth chests need keys")
+      end
+    end
+    ok(seen > 0, v .. ": regular Delves still suggested")
+    t = find("delve"); ok(t and t.cat == "blocked" and t.value == 0 and t.title:find("Save your Coffer Keys for Tier 8 %(item level 283%+%)"), v .. ": save note")
+    ok((t.detail:find("2 keys") ~= nil) == (held == 2), "says how many keys: " .. t.detail)
+  end
+end
+keysHeld = 2
+atIlvl(275); t = nil
+for _, x in ipairs(GS:BuildTasks()) do if x.id:find("^vault_world_T6 Delve") then t = x end end
+ok(t and t.steps[2]:find("^T6 for now: your item level is 275"), "highest tier in reach, with the reason")
+local low = GS:ShardValue(); ok(low > 0, "shards keep a value"); D.delves[6].loot = 999; ok(near(GS:ShardValue(), low), "shards are valued at Tier 8, not your current tier"); D.delves[6].loot = 282
+ok(find("weekly_pickup").steps[1]:find("DON'T USE YOUR KEY") and find("weekly_pickup").steps[2]:find("DON'T USE YOUR KEY"), "weekly pickup warns")
+onq[93909] = true; objs[93909] = { { numFulfilled = 0, numRequired = 3 } }
+ok(not find("delve_regular"), "vault Delves already cover the weekly")
+local realVault = GS.AddVaultTasks; GS.AddVaultTasks = function() end
+t = find("delve_regular"); ok(t and t.value > 0 and t.title == "T6 Delve (non-bountiful)" and t.steps[1]:find("DON'T USE YOUR KEY") and t.detail:find("Unity"), "Delve weekly gets a regular Delve")
+atIlvl(283); ok(not find("delve_regular") and find("delve").detail:find("Unity"), "at Tier 8 the Bountiful task covers it")
+GS.AddVaultTasks = realVault; onq[93909] = nil
+atIlvl(283); t = find("delve"); ok(t.title == "Bountiful Delve T8" and t.cat == "loot" and t.count == 2, "keys suggested from 283")
+ok(text(t):find("highest tier you're comfortable with") and not text(t):find("T11"), "encourages the highest comfortable tier")
+local bount; for _, x in ipairs(GS:BuildTasks()) do if x.title:find("T8 Bountiful Delve") then bount = true end; ok(not (x.steps and x.steps[1] == GS.NO_KEY), "no warning step at T8") end
+ok(bount, "Bountiful vault option at T8")
+keysHeld = 0; ok(find("delve").cat == "prereq", "no keys at T8: earn one"); keysHeld = 2
+atIlvl(294); GS.avg = 303; ok(table.concat(GS:DelveNotes(), " "):find("T11 is optional"), "T11 note from 303")
+-- a tier finished this week counts, even under its item level
+local cleared = { [7] = 1 }
+ns.Tracker = { Remaining = function(_, _, l) return l end, Delves = function(_, tier) return cleared[tier] or 0 end }
+atIlvl(270); ok(GS:BestDelveTier(true).tier == 7 and not GS:KeysWorthIt(), "cleared T7: suggest T7, still no key")
+cleared[8] = 1; ok(GS:KeysWorthIt() and find("delve").title == "Bountiful Delve T8", "cleared T8: keys are fine")
+ns.Tracker = nil; GS.CurrencyInfo = realCur
+
 -- help exists for every new task
 for _, id in ipairs({ "weekly_", "agmera_", "aztarec", "info_talebound", "labyrinth_myth" }) do ok(ns.HelpData.tasks[id], "help for " .. id) end
 

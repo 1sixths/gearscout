@@ -5,6 +5,7 @@ local GS = {}
 ns.GS = GS
 
 local max, min, floor, fmt = math.max, math.min, math.floor, string.format
+local unpack = unpack or table.unpack
 
 ---------------------------------------------------------------------------
 -- Settings
@@ -310,12 +311,53 @@ function GS:RaidAllowed(diff, index)
   return self:Ok(diff.minIlvl)
 end
 
-function GS:BestDelveTier(capAt8)
-  local best = D.delves[1]
-  for _, t in ipairs(D.delves) do
-    if self:Ok(t.minIlvl) and (not capAt8 or t.tier <= 8) then best = t end
+-- Highest delve tier finished this week (0 if none).
+function GS:ClearedDelve()
+  local T, best = ns.Tracker, 0
+  if T and T.Delves then
+    for tier = 1, D.delves[#D.delves].tier do
+      local ok, n = pcall(T.Delves, T, tier)
+      if ok and (n or 0) > 0 then best = tier end
+    end
   end
   return best
+end
+
+-- Highest tier your item level supports, or that you've already finished this week.
+function GS:BestDelveTier(capAt8)
+  local best, cleared = D.delves[1], self:ClearedDelve()
+  for _, t in ipairs(D.delves) do
+    if (self:Ok(t.minIlvl) or t.tier <= cleared) and (not capAt8 or t.tier <= 8) then best = t end
+  end
+  return best
+end
+
+-- The tier where Coffer Keys are worth spending, and the item level it opens at for you.
+function GS:KeyTier()
+  for _, t in ipairs(D.delves) do
+    if t.tier == D.keys.minTier then return t, t.minIlvl - (self.db.ilvlSlack or D.ilvlSlack or 0) end
+  end
+end
+
+function GS:KeysWorthIt() return self:BestDelveTier(true).tier >= D.keys.minTier end
+
+GS.NO_KEY = fmt("In a Bountiful one? DON'T USE YOUR KEY: save it for Tier %d", D.keys.minTier)
+
+-- Why this tier: nil once you're at the key tier.
+function GS:DelveWhy(tier)
+  if tier.tier >= D.keys.minTier then return nil end
+  local kt, at = self:KeyTier()
+  return fmt("T%d for now: your item level is %d, T%d opens at %d. Go higher if it feels easy",
+    tier.tier, floor(self.avg), kt.tier, at)
+end
+
+-- Notes for delves at the key tier: the goal, and what T11 adds.
+function GS:DelveNotes()
+  local out = { fmt("T%d already gives the best Delve gear and Vault reward. Too hard? Do the highest tier you're comfortable with, but under T%d DON'T USE YOUR KEY.",
+    D.keys.minTier, D.keys.minTier) }
+  local top = D.delves[#D.delves]
+  if self:Ok(top.minIlvl) and top.note then out[#out + 1] = top.note end
+  return out
 end
 
 ---------------------------------------------------------------------------
@@ -344,6 +386,18 @@ function GS:AddDelveTasks(tasks)
   local dmins, downs = self:DelveMins(tier)
   local value = ToAvg(self:ItemGain(loot))
   local k = self.keys
+  if not self:KeysWorthIt() then
+    local kt, at = self:KeyTier()
+    Add(tasks, {
+      id = "delve", cat = "blocked", mins = dmins, value = 0, solo = true,
+      title = fmt("Save your Coffer Keys for Tier %d (item level %d+)", kt.tier, at),
+      detail = fmt("%s A Tier %d chest gives %d gear; Tier %d gives only %d.",
+        k.available > 0 and fmt("You have %d key%s: hold on to %s.", k.available, k.available == 1 and "" or "s",
+          k.available == 1 and "it" or "them") or "No keys yet, and no rush.", kt.tier, kt.loot, tier.tier, tier.loot),
+      notes = { self:DelveWhy(tier) .. "." },
+    })
+    return
+  end
   local title = fmt("Bountiful Delve T%d", tier.tier)
   if k.available > 0 then
     Add(tasks, {
@@ -369,11 +423,9 @@ function GS:AddDelveTasks(tasks)
       detail = "Shard cap reached and no keys in bags.", notes = { D.keys.vendorNote },
     })
   end
-  local t11 = D.delves[#D.delves]
-  if self:Ok(t11.minIlvl) and t11.note then
-    tasks[#tasks].notes = tasks[#tasks].notes or {}
-    table.insert(tasks[#tasks].notes, t11.note)
-  end
+  local last = tasks[#tasks]
+  last.notes = last.notes or {}
+  for _, n in ipairs(self:DelveNotes()) do table.insert(last.notes, n) end
 end
 
 function GS:PreyOk(p)
@@ -543,10 +595,13 @@ function GS:VaultOptions(key)
   local opts = {}
   if key == "world" then
     local t = self:BestDelveTier(true)
-    opts[#opts + 1] = { label = fmt("T%d Delve (regular)", t.tier), vault = t.vault, mins = (self:DelveMins(t)), solo = true,
+    local keysOk = self:KeysWorthIt()
+    local notes = keysOk and self:DelveNotes() or {}
+    if keysOk then table.insert(notes, 1, "Regular delves count \226\128\148 save keys for Bountiful runs.") end
+    opts[#opts + 1] = { label = fmt(keysOk and "T%d Delve (regular)" or "T%d Delve (non-bountiful)", t.tier), vault = t.vault, mins = (self:DelveMins(t)), solo = true,
       src = { kind = "delve", id = t.tier },
-      note = "Regular delves count — save keys for Bountiful runs." }
-    if self.keys.available > 0 then
+      notes = notes, steps = not keysOk and { GS.NO_KEY, self:DelveWhy(t) } or nil }
+    if keysOk and self.keys.available > 0 then
       opts[#opts + 1] = { label = fmt("T%d Bountiful Delve", t.tier), vault = t.vault, mins = (self:DelveMins(t)), solo = true,
         src = { kind = "delve", id = t.tier },
         loot = t.loot, drops = 1, lootLimit = self.keys.available }
@@ -648,7 +703,7 @@ function GS:AddVaultTasks(tasks)
             src = opt.src and { kind = opt.src.kind, id = opt.src.id, runs = n } or nil,
             detail = fmt("%s (have %d/%d). Vault item arrives next reset.",
               table.concat(changed, ", "), row.progress, row.slots[#row.slots].threshold),
-            notes = opt.note and { opt.note } or nil,
+            notes = opt.notes and { unpack(opt.notes) } or nil, steps = opt.steps, -- copied: ApplyCrests adds to notes
           }
         end
       end
