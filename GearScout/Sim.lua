@@ -443,16 +443,21 @@ local function ParseTip(info, data)
   end
 end
 
+-- An item's value must not depend on where it sits. Effect numbers come from the item link's
+-- tooltip, the same one used whether the item is worn or in bags. The bag tooltip is read first
+-- only for things the link can't show (binding, PvP text); the link read then wins for effects.
 local function ReadTip(info, link, bag, bslot)
-  local data
+  local bd, hd
   if bag and bslot and C_TooltipInfo and C_TooltipInfo.GetBagItem then
-    data = try(C_TooltipInfo.GetBagItem, bag, bslot)
-    info.bagRead = data and true or false
+    bd = try(C_TooltipInfo.GetBagItem, bag, bslot)
+    info.bagRead = bd and true or false
   end
-  if not data and C_TooltipInfo and C_TooltipInfo.GetHyperlink then
-    data = try(C_TooltipInfo.GetHyperlink, link)
+  if C_TooltipInfo and C_TooltipInfo.GetHyperlink then
+    hd = try(C_TooltipInfo.GetHyperlink, link)
   end
-  ParseTip(info, data)
+  if bd then ParseTip(info, bd); info.fxSrc = "bag" end
+  if hd then ParseTip(info, hd); info.fxSrc = "link" end
+  if not bd and not hd then ParseTip(info, nil) end
 end
 
 local function NormStats(raw)
@@ -1569,6 +1574,35 @@ function Sim:BestGear(specID, profile, opts)
     if any then e.estimate, e.estimateReasons = true, reasons end
   end
 
+  -- Self-check: right after Equip all, a swap that undoes one of its own moves means the values
+  -- disagree. Don't offer it; say so and log the numbers.
+  local je = Sim.justEquipped
+  if je and (GetTime and GetTime() or 0) < (je.expires or 0) then
+    for _, e in ipairs(swaps) do
+      if e.to and e.from and je.removed[e.to] and je.added[e.from] then
+        e.flip = true
+        e.why = "Equip all just removed this. GearScout bug, not offered: please send your log."
+        if not je.reported then
+          je.reported = true
+          Say(fmt("Best gear disagrees with itself: it just removed %s and now wants it back over %s. This is a GearScout bug; the numbers are in your log.",
+            tostring(e.name), tostring(e.fromName)))
+        end
+        local Tr = ns.Tracker
+        if Tr and Tr.AddLog then
+          local function fxs(it)
+            local inf = it and it.info
+            if not inf then return "?" end
+            return fmt("ilvl %s fx=%s src=%s check=%s reason=%s", tostring(it.ilvl), inf.fx and "yes" or "no",
+              tostring(inf.fxSrc), tostring(inf.check), tostring(inf.fxReason))
+          end
+          pcall(Tr.AddLog, Tr, "sim", fmt("flip slot %d: %s (%s) back over %s (%s); pct %.2f; why: %s",
+            e.slot, tostring(e.name), fxs(L[e.slot]), tostring(e.fromName), fxs(eq[e.slot]), e.pct or 0,
+            tostring(WhyText(ctx, L[e.slot], eq[e.slot], tier0, tierFinal, L))))
+        end
+      end
+    end
+  end
+
   -- special-effect items that could not be valued and did not win on base stats: listed, never counted
   local chosen = {}
   for _, it in pairs(L) do chosen[it] = true end
@@ -1806,7 +1840,7 @@ function Sim:EquipAll(result, opts)
   local includeCheck = (opts and opts.includeCheck ~= nil) and opts.includeCheck or (db and db.simIncludeCheck) or false
   local steps = {}
   for _, s in ipairs(result and result.swaps or {}) do
-    if s.to and not s.removed and (not s.check or includeCheck) then steps[#steps + 1] = s end
+    if s.to and not s.removed and not s.flip and (not s.check or includeCheck) then steps[#steps + 1] = s end
   end
   table.sort(steps, function(a, b)
     if (a.fromSlot and true or false) ~= (b.fromSlot and true or false) then return not a.fromSlot end
@@ -1819,7 +1853,13 @@ function Sim:EquipAll(result, opts)
   end
   self.equipping = true
   local i, done = 0, 0
+  local added, removed = {}, {}
+  for _, st in ipairs(steps) do
+    added[st.to] = true
+    if st.from then removed[st.from] = true end
+  end
   local function finish()
+    Sim.justEquipped = { added = added, removed = removed, expires = (GetTime and GetTime() or 0) + 600 }
     self.equipping = false
     Say(fmt("equipped %d item%s.", done, done == 1 and "" or "s"))
     self:Invalidate()
