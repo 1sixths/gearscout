@@ -11,6 +11,11 @@ Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Ma
 - "Minutes I have today" + **Plan it** stars (★) the best set of tasks that fits your time.
 - Bountiful Delves fold in getting a Coffer Key first when you don't have one, using the fastest shard source.
 
+## New in v0.6.3 – v0.6.5
+- v0.6.5: an item's special effect is valued the same whether it's worn or in your bags (fixes Best gear swapping trinkets back and forth). After Equip all, Best gear checks itself and won't offer to undo its own swap.
+- v0.6.4: right-click any task (tracker or planner) for Do this now / Skip for now / Skip for this week / More info / Never suggest this. Click a task for details. Planner button on the tracker; Next and Great Vault collapse. New-player help: "?" guide, "What is this?" on tasks, "Show tips" setting. Best gear finds the full set in one pass, recommends items whose base stats win even if their effect can't be valued, explains each swap; `/gsc compare`. Crests skip slots Best gear replaces. Vendor list skips PvP, utility and special-effect items; right-click to never suggest vendoring. Probe measures your own damage per second for damage-proc estimates.
+- v0.6.3: fixed a Sim crash reading item levels.
+
 ## New in v0.6 (gear sim)
 - Built-in stat estimate per spec (all 40, single-target and multi-target weights from Midnight Season 2 guides, with diminishing returns). Not SimC: an estimate.
 - Item tooltips show "+X% (single target) / +Y% (multi-target)"; world quest rewards and Great Vault choices show their % too.
@@ -26,7 +31,7 @@ Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Ma
 ## New in v0.5 (UI pass)
 - New look: Inter font (bundled, OFL license in Media/), flat dark panels with gold accents.
 - Tabs: Plan ("Do this now" card, time chips, Then list, See everything), Great Vault (3×3 grid with what unlocks each slot; click a tip to put it first in today's plan), Gear & crests, This week. Settings behind the gear icon.
-- The tracker is now objective-style text on screen: current task with steps, next tasks, vault bars. Click opens the planner, right-click skips; right-click the header to lock, Ctrl + wheel to scale.
+- The tracker is now objective-style text on screen: current task with steps, next tasks, vault bars. Right-click the header to lock, Ctrl + wheel to scale.
 
 ## New in v0.4
 - Completion is detected automatically (Prey by quest name, reward chests/caches when opened, delves, dungeons, M+, raid bosses). No Done button; Skip has Undo, right-click restores.
@@ -56,7 +61,7 @@ Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Ma
 
 ## Commands
 - `/gsc` toggle window · `/gsc key 8` highest key you'll run · `/gsc raid heroic` highest raid difficulty
-- `/gsc solo` solo-only toggle · `/gsc time 45` today's budget · `/gsc log` / `/gsc dumplog` / `/gsc weekly` · `/gsc help`
+- `/gsc solo` solo-only toggle · `/gsc sim` · `/gsc compare` · `/gsc effects` · `/gsc time 45` today's budget · `/gsc log` / `/gsc dumplog` / `/gsc weekly` · `/gsc help`
 
 ## Tuning
 All item levels, run times, drop rates and recommended ilvls are in `Data.lua`.

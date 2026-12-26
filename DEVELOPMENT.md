@@ -1,0 +1,94 @@
+# GearScout: developer notes
+
+This file is for whoever works on GearScout next. In practice that's a new Claude chat in Sam's GearScout project. Read it before you change anything. When you ship a version, update **Status** and **Next up** at the bottom.
+
+## What GearScout is
+A retail World of Warcraft (Midnight, Interface 120107) addon by Sixths (Sam). It plans each week's item-level upgrades:
+- which activities and sources exist this week;
+- what each one is worth for *your* gear (expected change in average equipped ilvl);
+- how long each one takes, using measured times when it has them;
+- the best plan for the minutes you have.
+
+On top of that it adds:
+- a stat sim (Best gear, % per item);
+- crest upgrade advice;
+- a Safe-to-vendor list;
+- an on-screen objective-style tracker;
+- new-player help.
+
+## Ground rules (from Sam)
+- **Plan first.** Before each build, describe the plan and wait for Sam's OK, unless he grants an exception.
+- **Sonnet agents.** When agents are available, estimate whether handing a task to a Sonnet agent is cheaper, and hand it off whenever it would be. Typical handoffs: data research, isolated modules, test writing. Agents must make targeted edits, never rewrite whole files, and run the tests.
+- **Secrets.** Never put the Sixths Scout Helper `.bat` (it holds Sam's Discord webhook) or any webhook URL on GitHub. This repo is public.
+
+## Repo layout
+- `GearScout/`: the addon. The helper installs only this folder.
+- `tests/`: offline test harnesses with WoW API stubs. Run `sh tests/run_all.sh`. They need any Lua 5.1–5.4 (`texlua` works; Lua 5.1 is WoW's version).
+- `README.md`: the player-facing changelog. Update its first line (version) and add a "New in" line every release.
+
+## Files (TOC load order)
+| File | What it does |
+|---|---|
+| Data.lua, EventsData.lua, CrestData.lua | Season data: activities, ilvls, weekly events, crest tracks, trade-up rules |
+| HelpData.lua | New-player text: per-task help (by id/prefix), topics, guide sections |
+| SpecData1/2/3.lua | Stat weights for all 40 specs, single and multi target, with DR |
+| EffectData.lua | Researched trinket/weapon effects; 31 of 33 proc rates are from Wowhead (`/cn/` mirror shows "每分钟触发 N 次"); `dpsBaseline` table |
+| Core.lua | Task model, `BuildTasks`, greedy `Plan`, per-character progress, skip kinds (now/week/never), `WhyText`, `VaultGrid`, `TaskTab` |
+| Crests.lua | Crest upgrade rows: ranked by sim % per crest; skips slots Best gear replaces |
+| Sources.lua | Vault loot, world quests, tier/Catalyst (cap 4; order: kept by Best gear → track → ilvl → token boss not killed), events, Labyrinth, renown, catch-up |
+| Effects.lua | Parses tooltip effect text and estimates value (on-use uptime, RPPM procs with ICD, stacks, damage procs as % of a baseline) |
+| Sim.lua | Stat sim: item value, Best gear search, EquipAll, vendor list, tooltip lines, `/gsc sim/compare/effects/weights` |
+| Tracker.lua | Detects completions (container opens, Prey by title, delves, dungeons, M+, raid bosses), learns times/ilvls, testing log (cap 1000) |
+| Probe.lua | After each fight: cast timing (gap-based active time), damage-meter readability, own DPS per spec (`ns.Probe:OwnDPS`, median of ≥3 fights) |
+| Style.lua | Shared look: Inter font, flat panels, colours, buttons, checkboxes, bars |
+| UI.lua | Planner window: Plan / Great Vault / Gear & crests / This week tabs, See everything, settings, slash commands |
+| Help.lua | Task right-click menu (`UI:TaskMenu`), task details popup (`UI:ShowTaskInfo`), "?" guide |
+| Minimap.lua | Minimap button and addon compartment |
+| PlanTracker.lua | On-screen tracker: Planner button, current task, collapsible Next and Great Vault, undo skip |
+| Version.lua | In-game update notice |
+
+SavedVariables: `GearScoutDB`. Progress, skips and probe data are stored per character (`Name-Realm`).
+
+## Lessons learned (don't repeat these)
+- **Multiple returns.** WoW APIs return several values. `tonumber(f())` passes the second value as the base and crashes. Write `tonumber((f()))`. Test stubs must return the real multiple values.
+- **Secret values.** Midnight has no combat log for addons. Some values are "secret" during combat; check `issecretvalue(v)` before comparing or doing maths. After combat, the damage meter session fields, your own `totalAmount`/`amountPerSecond` and the per-spell list are readable; only `specIconID` is secret. Spell IDs from `UNIT_SPELLCAST_SUCCEEDED` are readable.
+- **Value items the same everywhere.** Value an item from its *link* tooltip, never from where it sits. The v0.6.4 bug: worn items were read from the link but bag items from the bag tooltip, so Best gear flip-flopped trinkets. The bag tooltip is read only for binding and PvP flags.
+- **Gear rewards.** Prey and cache gear arrives when the chest is opened, not at quest turn-in.
+- **Catalyst** keeps the converted item's stats.
+- **Lua 5.1.** WoW runs Lua 5.1. Don't use `goto`, integer division `//`, or `utf8` in the addon.
+
+## Release workflow
+1. Make the change in `GearScout/` and add or adjust tests in `tests/`.
+2. `sh tests/run_all.sh`: everything must pass and every file must compile.
+3. Bump `## Version:` in `GearScout/GearScout.toc`, and the version on the first line of `README.md`. Add a changelog line.
+4. Commit and push to `main`:
+   `git -c user.name="Sixths" -c user.email="1sixths@users.noreply.github.com" commit -m "vX.Y.Z: ..."`
+5. Sam updates with Sixths Scout Helper (option 3, or Enter for both addons). If files were added or removed from the TOC, he needs a full game restart, not `/reload`. Say so in the report.
+6. Tell Sam what to test in game, and ask for his testing log (`GearScout.lua` from `WTF/Account/<name>/SavedVariables/`, zipped) when it helps.
+
+## Testing in game
+- Use the Testing log checkbox in Settings (or `/gsc log`). The log is GearScoutDB.log in SavedVariables. Entry types: `loot`, `bagdrop`, `activity`, `learn`, `probe`, `sim`.
+- `sim` entries starting `flip` mean Best gear wanted to undo its own Equip all. The values disagree; investigate.
+- Useful commands: `/gsc sim`, `/gsc compare`, `/gsc effects [item]`, `/gsc weights`, `/gsc learned`, `/gsc weekly`, `/gsc slack <n>`, `/gsc resetweek`.
+
+## Status
+- **v0.6.5** (2026-12-26). Effects are valued from links only, and Equip all checks itself afterwards. The tests reproduce Sam's trinket flip-flop on v0.6.4 and pass on v0.6.5. Not yet confirmed in game.
+
+## Next up
+Each of these needs Sam's OK first.
+1. **Confirm v0.6.4/0.6.5 in game.**
+   - Equip all should settle in one click, with no trinket flip.
+   - Tracker menu, collapse toggles and the help popups.
+   - Vendor list should no longer show Keepsake, Shroud of Cooperation, Wrap of Unity or Draenic Philosopher's Stone.
+   - Crests should skip slots Best gear replaces.
+   - Probe: after 3+ fights, `/gsc effects` shows "your damage from recent fights".
+2. **v0.7: crafting.**
+   - Suggest crafted pieces and embellishments (max 2).
+   - Recraft suggestions.
+   - Compare items as if enchanted and gemmed ("only better if enchanted").
+3. **"How you play" weighting.** Use the probe's per-spell damage and active time to adjust stat weights or effect values.
+4. **Bag icons.** Coin for safe to vendor, green arrow for upgrade. Ask Sam which bag addon he uses, if any; he hadn't answered.
+5. **Smaller gaps.**
+   - Help text for task ids `caches` and `level`.
+   - Proc rate for Jan'thrazet.
+   - The random Normal/Timewalking dungeon (Shadowlands reward quest) isn't timed; only difficulties 2/23 are tracked.
