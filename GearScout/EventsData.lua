@@ -100,16 +100,10 @@ ns.Data.events = {
     other = "Need 3 other world quests in the zone first. Only the cache rewards are listed.", approx = true,
     source = "https://warcraft.wiki.gg/wiki/Special_Assignments" },
 
-  -- Apex Cache: meta weekly cache from "Unity Against the Void" (Lady Liadrin, Silvermoon). Added 12.0.1.
-  -- Contents: ~1,800 gold (rare ~18,000), 100 Voidlight Marl, Coffer Key Shards, 20 Veteran Mistcrest, 1/8 Veteran gear (first two caches each week).
-  -- Source: https://warcraft.wiki.gg/wiki/Apex_Cache
-  { key = "apex", label = "Apex Cache (weekly meta)", zone = "Silvermoon City (turn-in)", mins = 5, group = false,
-    questIDs = {},
-    cacheItemIDs = {}, cacheNames = { "Apex Cache" },
-    gear = { ilvl = 279, note = "Shown as a Veteran-gear chance for the first two caches each week; ilvl not stated.", firstTwoOnly = true },
-    shards = nil, crests = { crest = "veteran", amount = 20 },
-    other = "Meta quest: complete the week's world activities, then turn in. 100 Voidlight Marl, ~1,800 gold.", approx = true,
-    source = "https://warcraft.wiki.gg/wiki/Apex_Cache" },
+  -- Apex Cache: reward of the weekly meta quests, handled by ns.Data.weeklies. Listed here only so it takes
+  -- its share of the "first two caches hold gear" chance. Source: https://warcraft.wiki.gg/wiki/Apex_Cache
+  { key = "apex", label = "Apex Cache", viaWeekly = true, questIDs = { 93744 },
+    gear = { ilvl = 279, firstTwoOnly = true }, crests = { crest = "veteran", amount = 20 } },
 }
 
 -- Labyrinth of Kindo'jan: 12.1.5 mega-delve, 9 chambers, final Nemesis Kindo'jan. Source notes conflict (see below).
@@ -162,6 +156,34 @@ ns.Data.tier = {
   source = "https://warcraft.wiki.gg/wiki/The_Venomous_Abyss",
 }
 
+-- Weekly meta quests from the Silvermoon hub. Quest IDs are from Sam's own testing log (2026-12-26);
+-- Trailing Xal'atath: https://wowcosmos.com/quests/98172/ (one source says it runs every other week).
+-- match = task ids (Lua patterns) that advance the quest; title = also required in the task's title.
+local DELVES = { { "^delve$" }, { "^labyrinth" }, { "^vault_world", "Delve" } }
+local DUNGEONS = { { "^dng_" }, { "^mplus" }, { "^vault_dungeon" } }
+ns.Data.weeklies = {
+  { key = "xal", id = 98172, name = "Trailing Xal'atath", npc = "Vereesa Windrunner", npcID = 270465, approx = true,
+    reward = "a Spark of Tides and an Apex Cache", runs = 5, -- runs: rough guess for 100 Fading Voidwhispers
+    how = "100 Fading Voidwhispers from Delves, dungeons, treasures and rares",
+    match = { DELVES[1], DELVES[2], DELVES[3], DUNGEONS[1], DUNGEONS[2], DUNGEONS[3] } },
+  { key = "unity", id = 93744, name = "Unity Against the Void", npc = "Lady Liadrin", reward = "an Apex Cache",
+    options = {
+      { id = 93910, key = "prey", name = "Prey", match = { { "^prey_" }, { "^agmera_farm" }, { "^vault_world", "Prey" } } },
+      { id = 93909, key = "delves", name = "Delves", match = DELVES },
+      { id = 93911, key = "dungeons", name = "Dungeons", match = DUNGEONS },
+      { id = 93766, key = "wq", name = "World Quests", match = { { "^wq_" } } },
+      { id = 93912, name = "Raid", match = { { "^raid_" }, { "^vault_raid" } } },
+      { id = 93892, name = "Stormarion Assault", match = { { "^event_stormarion" } } },
+      { id = 93890, name = "Abundance", match = { { "^event_abundance" } } },
+      { id = 93889, name = "Saltheril's Soiree", match = { { "^event_soiree" } } },
+      { id = 98232, name = "Vaults of Atal'Utek", match = { { "^event_vaults" } } },
+      { id = 95843, name = "Ritual Sites", match = { { "^vault_world", "Ritual" } } },
+      { id = 95842, name = "Void Assaults" }, { id = 93913, name = "World Boss" }, { id = 93769, name = "Housing" },
+      { id = 96727, name = "Offworld Showdowns" }, { id = 93767, name = "Arcantina" }, { id = 94457, name = "Battlegrounds" },
+    } },
+}
+ns.Data.nightmarishTask = 94446 -- "A Nightmarish Task": rewarded a Scalebound Herald's Flute in Sam's log
+
 -- Outdoor maps to search for world quests and delves wherever you are: Silvermoon, Eversong Woods, Zul'Aman,
 -- Harandar, Voidstorm, Coiled Isle. Searching only from your own zone loses the others.
 -- https://www.icy-veins.com/wow/midnight-skyriding-glyphs
@@ -170,8 +192,9 @@ ns.Data.worldQuestMaps = { 2393, 2395, 2437, 2413, 2405, 2512 }
 -- Task id (or prefix ending in "_") -> { map, x, y, name }. Only places with a source; tasks without one get
 -- no waypoint button. Silvermoon: https://www.wowhead.com/guide/midnight/silvermoon-city-hub-zones-maps-locations-rewards
 -- Events: https://www.wowhead.com/guide/midnight/world-and-zone-events-locations-rewards
--- Not found: Lady Liadrin, Warleader Abdumati. Abundance moves between zones.
+-- Not found: Warleader Abdumati. Abundance moves between zones.
 ns.Data.waypoints = {
+  weekly_          = { 2393, 49.0, 64.6, "Vereesa Windrunner and Lady Liadrin" }, -- wiki, wowcosmos
   spend_crests     = { 2393, 48.3, 61.7, "Cuzolth (item upgrades)" },
   trade_           = { 2393, 48.3, 61.7, "Vaskarn (crest trades)" },
   tier_catalyst    = { 2393, 40.2, 64.8, "Catalyst" },

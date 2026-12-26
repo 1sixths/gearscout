@@ -84,7 +84,8 @@ Sixths Scout Helper uploads the saved file (`GearScout.lua`) to the Cloudflare D
 - Useful commands: `/gsc sim`, `/gsc compare`, `/gsc effects [item]`, `/gsc weights`, `/gsc learned`, `/gsc weekly`, `/gsc slack <n>`, `/gsc resetweek`.
 
 ## Status
-- **v0.6.8** (2026-12-26). Offline tests pass; **nothing since v0.6.3 is confirmed in game**. Fixes two things Sam hit on his druid in v0.6.7: the active world quest vanished when he reached Voidstorm (quests were searched from the player's own continent; likely cause, not confirmed by a log), and a non-Season 2 set piece counted as tier (1/4).
+- **v0.6.9** (2026-12-26). Offline tests pass; **nothing since v0.6.3 is confirmed in game**. Adds weekly quests (`Data.weeklies`, `WeeklyState`, `ApplyWeeklies`) and the single hardest-first Prey task (`BestPrey`).
+- v0.6.8 fixes two things Sam hit on his druid in v0.6.7: the active world quest vanished when he reached Voidstorm (quests were searched from the player's own continent; likely cause, not confirmed by a log), and a non-Season 2 set piece counted as tier (1/4).
 - v0.6.8 also adds waypoints (`WayFor`/`SetWaypoint`, `Data.waypoints`) and the sticky active task (`KeepActive`/`NoteActive`).
 - v0.6.6 and v0.6.7 came from comparing GearScout with https://altgearer.com/.
 - v0.6.6: corrected item levels, achievement-based crest costs, free ranks, trade-ups, Wah'du, renown.
@@ -92,7 +93,7 @@ Sixths Scout Helper uploads the saved file (`GearScout.lua`) to the Cloudflare D
 
 ## Next up
 Each of these needs Sam's OK first.
-1. **Confirm v0.6.4 to v0.6.8 in game.** Read Sam's log first: the `season` line shows what the game reported.
+1. **Confirm v0.6.4 to v0.6.9 in game.** Read Sam's log first: the `season` line shows what the game reported.
    - Equip all should settle in one click, with no trinket flip.
    - Tracker menu, collapse toggles and the help popups.
    - Vendor list should no longer show Keepsake, Shroud of Cooperation, Wrap of Unity or Draenic Philosopher's Stone.
@@ -103,6 +104,9 @@ Each of these needs Sam's OK first.
    - Wah'du fragments earned before v0.6.6 can't be detected, only ones that reach the bags after it.
    - Tier: the `season` log line lists each set piece by name and whether it counted. A real Season 2 piece marked "NOT" means the name in `Data.tier.setNames` is off.
    - Catalyst Unbound (62871) says "unlocked your class set bonuses"; sources don't say whether 2 or 4 pieces trigger it. If 2 is enough, relax the wait-for-4 rule.
+   - Weekly quests: the `season` log line shows each one's state and whether the map lists it as offered. Trailing Xal'atath may run every other week; talking to its NPC when it isn't offered hides it until reset.
+   - Prey difficulty: Nightmare from 275 (265 tanks), Hard from 257 (250 tanks). Estimates; `minIlvl`/`tankIlvl` in Data.lua, minus the slack of 5.
+   - "A Nightmarish Task" (94446) gave a Scalebound Herald's Flute; AltGearer says it summons Azta'rec in a Delve for a 305 item. How often is unknown.
    - Waypoints land in the right place, with and without TomTom.
    - Azta'rec hides after a kill; the ? kill is matched by the English achievement name.
 2. **v0.7: crafting.**

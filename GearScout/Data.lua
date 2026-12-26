@@ -39,10 +39,11 @@ ns.Data = {
   },
 
   -- Prey hunts. End-of-hunt loot is limited to 2 per week per difficulty.
+  -- With the default slack of 5, Nightmare starts at 275 (265 for tanks): estimates agreed with Sam.
   prey = {
     { key = "normal",    label = "Prey (Normal)",    loot = 266, vault = 279, minIlvl = 0,   mins = 12, lootLimit = 2 },
-    { key = "hard",      label = "Prey (Hard)",      loot = 279, vault = 292, minIlvl = 272, mins = 15, lootLimit = 2 },
-    { key = "nightmare", label = "Prey (Nightmare)", loot = 292, vault = 305, minIlvl = 286, mins = 20, lootLimit = 2 },
+    { key = "hard",      label = "Prey (Hard)",      loot = 279, vault = 292, minIlvl = 262, tankIlvl = 255, mins = 15, lootLimit = 2 },
+    { key = "nightmare", label = "Prey (Nightmare)", loot = 292, vault = 305, minIlvl = 280, tankIlvl = 270, mins = 20, lootLimit = 2 },
   },
   preyShards = 75,
   -- Fastest way through a Hard or Nightmare hunt (the tracker shows the first three).

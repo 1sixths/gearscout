@@ -376,24 +376,59 @@ function GS:AddDelveTasks(tasks)
   end
 end
 
+function GS:PreyOk(p)
+  return self:Ok(self:DungeonRole() == "TANK" and p.tankIlvl or p.minIlvl)
+end
+
+-- Highest Prey difficulty worth trying at your gear and role (D.prey runs easy to hard).
+function GS:BestPrey()
+  local best
+  for _, p in ipairs(D.prey) do if self:PreyOk(p) then best = p end end
+  return best
+end
+
+-- One Prey task at a time: the hardest difficulty you should try; once its two gear hunts are done, the
+-- next one down if its gear would still help you, else the hardest again for crests and Vault credit.
 function GS:AddPreyTasks(tasks)
-  for _, p in ipairs(D.prey) do
-    if self:Ok(p.minIlvl) then
-      local left = self:WeeklyLeft("prey_" .. p.key, p.lootLimit)
-      local loot, learned = self:IlvlOf("prey_" .. p.key, p.loot)
-      local pm, own = self:PreyMins(p)
-      Add(tasks, {
-        id = "prey_" .. p.key, cat = "loot", title = p.label, mins = pm, solo = true,
-        learned = learned, timingNote = Own(own),
-        value = left > 0 and ToAvg(self:ItemGain(loot)) or 0, count = math.max(1, left),
-        src = { kind = "prey", id = p.key }, steps = p.key ~= "normal" and D.preySteps or nil,
-        detail = left > 0
-          and fmt("Loot %d (%d/%d gear left this week). +%d key shards. World vault %d.",
-            loot, left, p.lootLimit, D.preyShards, p.vault)
-          or fmt("Gear capped this week — still crests, %d key shards, World vault %d.", D.preyShards, p.vault),
-      })
+  local best, pick = self:BestPrey(), nil
+  if not best then return end
+  local lefts, easier = {}, nil
+  local reached = false
+  for i = #D.prey, 1, -1 do
+    local p = D.prey[i]
+    if p == best then reached = true end
+    if reached then
+      lefts[p.key] = self:WeeklyLeft("prey_" .. p.key, p.lootLimit)
+      if not pick and lefts[p.key] > 0 and self:ItemGain((self:IlvlOf("prey_" .. p.key, p.loot))) > 0 then pick = p end
+      if i == 1 or p ~= best then easier = easier or p.label end
     end
   end
+  pick = pick or best
+  local p, left = pick, lefts[pick.key]
+  local loot, learned = self:IlvlOf("prey_" .. p.key, p.loot)
+  local pm, own = self:PreyMins(p)
+  local tip = ""
+  if p == best and p.key ~= "normal" then
+    tip = fmt(" Go for the hardest you can: if it's going badly, drop to %s.%s", easier,
+      p.key == "nightmare" and " Nightmare unlocks at Prey rank 4." or "")
+  elseif p ~= best then
+    tip = fmt(" Your %s gear is done for the week.", best.label)
+  end
+  local notes
+  if p.key == "nightmare" and not (C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted
+    and C_QuestLog.IsQuestFlaggedCompleted(D.nightmarishTask or 0)) then
+    notes = { "If Astalor offers \"A Nightmarish Task\", take it: it gives a Scalebound Herald's Flute, said to summon Azta'rec inside a Delve for a Hero item." }
+  end
+  Add(tasks, {
+    id = "prey_" .. p.key, cat = "loot", title = p.label, mins = pm, solo = true,
+    learned = learned, timingNote = Own(own), notes = notes,
+    value = left > 0 and ToAvg(self:ItemGain(loot)) or 0, count = math.max(1, left),
+    src = { kind = "prey", id = p.key }, steps = p.key ~= "normal" and D.preySteps or nil,
+    detail = (left > 0
+      and fmt("Loot %d (%d/%d gear left this week). +%d key shards. World vault %d.",
+        loot, left, p.lootLimit, D.preyShards, p.vault)
+      or fmt("Gear capped this week \226\128\148 still crests, %d key shards, World vault %d.", D.preyShards, p.vault)) .. tip,
+  })
 end
 
 local function Hidden(tasks, t, reason)
@@ -516,8 +551,9 @@ function GS:VaultOptions(key)
         src = { kind = "delve", id = t.tier },
         loot = t.loot, drops = 1, lootLimit = self.keys.available }
     end
-    for _, p in ipairs(D.prey) do
-      if self:Ok(p.minIlvl) then
+    do -- only the hardest hunt you should try
+      local p = self:BestPrey()
+      if p then
         opts[#opts + 1] = { label = p.label, vault = p.vault, mins = (self:PreyMins(p)), solo = true,
           loot = p.loot, drops = 1, lootLimit = self:WeeklyLeft("prey_" .. p.key, p.lootLimit),
           src = { kind = "prey", id = p.key } }
@@ -670,6 +706,7 @@ function GS:BuildTasks()
   for _, t in ipairs(tasks) do
     if not t.hidden and not t.crestApplied and self.ApplyCrests then self:ApplyCrests(t); t.crestApplied = true end
   end
+  if self.ApplyWeeklies then pcall(self.ApplyWeeklies, self, tasks) end
   if self.db.soloOnly then
     local solo = {}
     for _, t in ipairs(tasks) do if t.solo then solo[#solo + 1] = t end end
@@ -719,7 +756,7 @@ function GS:Progress()
   local p = db.progressByChar[key]
   local now = time()
   if p.resetAt == 0 or now >= p.resetAt then
-    p.done, p.skip = {}, {}
+    p.done, p.skip, p.absent = {}, {}, nil
     local secs = C_DateAndTime and C_DateAndTime.GetSecondsUntilWeeklyReset and C_DateAndTime.GetSecondsUntilWeeklyReset()
     p.resetAt = secs and (now + secs) or 0
   end
@@ -847,6 +884,10 @@ function GS:Plan(tasks, budget)
   local order = {}
   for i, t in ipairs(tasks) do order[i] = t; t.planned = nil end
   table.sort(order, self.SORTS.efficiency)
+  -- Weekly pickups and turn-ins come before anything new (a pinned or already active task still wins).
+  for i = #order, 2, -1 do
+    if order[i].first and not order[1].first then table.insert(order, 1, table.remove(order, i)); break end
+  end
   -- A task pinned from the Great Vault tab goes first.
   local pin = self.db.pinned
   if pin then

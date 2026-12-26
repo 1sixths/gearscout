@@ -470,9 +470,11 @@ function GS:AddEventTasks(tasks)
   local gearLeft = self:WeeklyLeft("caches", 2)
   local share = open > 0 and min(1, gearLeft / open) or 0
   for _, e in ipairs(D.events or {}) do
-    local id = "event_" .. (e.key or e.label)
-    local t = { id = id, cat = "loot", title = e.label, mins = e.mins or 20, solo = not e.group, approx = e.approx }
-    if AnyFlagged(e.questIDs) then
+    if e.viaWeekly then e = nil end -- shown by the weekly quest tasks
+    local id = e and "event_" .. (e.key or e.label)
+    local t = e and { id = id, cat = "loot", title = e.label, mins = e.mins or 20, solo = not e.group, approx = e.approx }
+    if not e then -- skip
+    elseif AnyFlagged(e.questIDs) then
       t.hidden, t.reason, t.value, t.detail = true, "Done this week.", 0, "Done this week."
       t.eff = 0
       tasks[#tasks + 1] = t
@@ -616,7 +618,7 @@ function GS:AddAgmeraTasks(tasks)
   end
   local p
   for _, x in ipairs(D.prey) do if x.key == "nightmare" then p = x end end
-  if not p or not self:Ok(p.minIlvl) then return end
+  if not p or not self:PreyOk(p) then return end
   local hunts = ceil((A.cost - marl) / A.perHunt)
   local m, own = self:PreyMins(p)
   local t = { id = "agmera_farm", cat = "loot", solo = true, approx = true, mins = m, timingNote = own and "your avg" or nil,
@@ -673,6 +675,144 @@ function GS:AddTaleboundNote(tasks)
     detail = "Once per Warband, from the separate Talebound mode. Collect them from the Traveling Raven near the Great Vault in Silvermoon." }
 end
 
+---------------------------------------------------------------------------
+-- Weekly meta quests: pick up, credit for matching tasks, turn in
+---------------------------------------------------------------------------
+local function Flagged(id) return C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted and C_QuestLog.IsQuestFlaggedCompleted(id) or false end
+local function OnQuest(id) return C_QuestLog and C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(id) or false end
+
+-- Is the quest offered on the Silvermoon map right now? true, or nil when the game doesn't say.
+local askedOffers
+local function Offered(id)
+  local Q = C_QuestLine
+  if not Q or not Q.GetAvailableQuestLines then return nil end
+  if not askedOffers and Q.RequestQuestLinesForMap then askedOffers = true; pcall(Q.RequestQuestLinesForMap, 2393) end
+  local ok, list = pcall(Q.GetAvailableQuestLines, 2393)
+  for _, q in ipairs(ok and type(list) == "table" and list or {}) do if q.questID == id then return true end end
+end
+
+-- state: "done" | "ready" (turn in) | "on" | "open" | "absent" (its NPC didn't offer it this week).
+-- Also returns the quest in your log (for Unity, the option you chose) and its remaining count and text.
+function GS:WeeklyState(w)
+  local list = w.options or { w }
+  local done = Flagged(w.id)
+  for _, o in ipairs(list) do
+    if OnQuest(o.id) then
+      local have, need, text = 0, 0, nil
+      local ok, objs = pcall(C_QuestLog.GetQuestObjectives or function() end, o.id)
+      for _, ob in ipairs(ok and type(objs) == "table" and objs or {}) do
+        have, need = have + (ob.numFulfilled or 0), need + (ob.numRequired or 0)
+      end
+      if need > 0 then text = fmt("%d/%d", have, need) end
+      local ready = C_QuestLog.ReadyForTurnIn and C_QuestLog.ReadyForTurnIn(o.id) or (need > 0 and have >= need)
+      return ready and "ready" or "on", o, max(1, need - have), text
+    end
+    if Flagged(o.id) then done = true end
+  end
+  if done then return "done" end
+  if (self:Progress().absent or {})[w.key] and not Offered(w.id) then return "absent" end
+  return "open"
+end
+
+-- Avg-ilvl worth of an Apex Cache (its share of the first two gear caches, plus crests).
+function GS:ApexValue()
+  local open = 0
+  for _, e in ipairs(D.events or {}) do
+    if e.gear and e.gear.firstTwoOnly and not AnyFlagged(e.questIDs) then open = open + 1 end
+  end
+  local v = open > 0 and ToAvg(self:ItemGain(279)) * min(1, self:WeeklyLeft("caches", 2) / open) or 0
+  return max(0.02, v + ToAvg(self.CrestGain and self:CrestGain("veteran", 20) or 0))
+end
+
+-- Best Unity option for this character, then a fallback (the game offers a different four each week).
+function GS:UnityPicks()
+  local out = {}
+  local p = self:BestPrey()
+  local hunts = p and self:WeeklyLeft("prey_" .. p.key, p.lootLimit) or 0
+  local keys = self.keys and self.keys.available or 0
+  local row = self.vault and self.vault.world
+  local slotsLeft = false
+  for _, s in ipairs(row and row.slots or {}) do if not s.unlocked then slotsLeft = true end end
+  local prey = p and { "Prey", hunts > 0 and fmt("%d %s hunt%s still give gear", hunts, p.key, hunts == 1 and "" or "s") or "counts for the World vault" }
+  local delves = { "Delves", keys > 0 and fmt("you have %d key%s", keys, keys == 1 and "" or "s") or slotsLeft and "fills your World vault" or "quick to do solo" }
+  if prey and (hunts > 0 or keys == 0) then out = { prey, delves } else out = { delves, prey or nil } end
+  if not self.db.soloOnly then out[#out + 1] = { "Dungeons" } end
+  return out
+end
+
+function GS:AddWeeklyTasks(tasks)
+  local pick, turn, value = {}, {}, 0
+  for _, w in ipairs(D.weeklies or {}) do
+    local state, q = self:WeeklyState(w)
+    if state == "open" then
+      value = value + self:ApexValue()
+      local sure = Offered(w.id)
+      if w.options then
+        local o = self:UnityPicks()
+        pick[#pick + 1] = fmt("%s (%s): choose %s%s. Not offered? %s", w.name, w.npc, o[1][1],
+          o[1][2] and (", " .. o[1][2]) or "", o[2] and o[2][1] or "World Quests")
+      else
+        pick[#pick + 1] = fmt("%s (%s)%s: %s. Gives %s", w.name, w.npc, sure and "" or ", if offered", w.how, w.reward)
+      end
+    elseif state == "ready" then
+      turn[#turn + 1] = fmt("%s to %s: %s", w.options and (w.name .. " (" .. (q.name or "?") .. ")") or w.name, w.npc, w.reward)
+    end
+  end
+  if #turn > 0 then
+    tasks[#tasks + 1] = Eff({ id = "weekly_turnin", cat = "loot", solo = true, mins = 3, first = true, steps = turn,
+      value = #turn * self:ApexValue(), title = "Turn in your weekly quest" .. (#turn > 1 and "s" or ""),
+      detail = "Both quest givers are by the Great Vault in Silvermoon." })
+  end
+  if #pick > 0 then
+    tasks[#tasks + 1] = Eff({ id = "weekly_pickup", cat = "loot", solo = true, mins = 3, first = #turn == 0, steps = pick,
+      value = value, approx = true, title = "Pick up your weekly quest" .. (#pick > 1 and "s" or ""),
+      detail = "Do this first: your other tasks then count toward them. By the Great Vault in Silvermoon." })
+  end
+end
+
+-- Tasks that advance a weekly quest in your log get a share of its reward.
+function GS:ApplyWeeklies(tasks)
+  for _, w in ipairs(D.weeklies or {}) do
+    local state, q, left, text = self:WeeklyState(w)
+    if state == "on" and q.match then
+      local total = self:ApexValue()
+      local need = w.runs or left
+      for _, t in ipairs(tasks) do
+        local hit = false
+        for _, m in ipairs(q.match) do
+          if (t.id or ""):find(m[1]) and (not m[2] or (t.title or ""):find(m[2], 1, true)) then hit = true end
+        end
+        if hit and not t.hidden and t.cat ~= "blocked" then
+          local runs = tonumber((t.id:match("^vault_.*_(%d+)$"))) or 1
+          t.value = (t.value or 0) + total * min(runs, need) / need
+          t.eff = t.value / (max(1, t.mins or 1) / 60)
+          t.detail = fmt("Also counts for %s%s. %s", w.name:match("^(Unity)") or w.name, text and (" (" .. text .. ")") or "", t.detail or "")
+        end
+      end
+    end
+  end
+end
+
+-- Standing at a quest giver who doesn't offer the quest: stop suggesting it until the weekly reset.
+local talk = CreateFrame("Frame")
+talk:RegisterEvent("GOSSIP_SHOW")
+talk:SetScript("OnEvent", function()
+  if not GS.db or not C_GossipInfo or not C_GossipInfo.GetAvailableQuests then return end
+  local name = UnitName and UnitName("npc")
+  local guid = UnitGUID and UnitGUID("npc")
+  if issecretvalue and (issecretvalue(name) or issecretvalue(guid)) then return end
+  local npc = guid and tonumber((guid:match("%-(%d+)%-%x+$")))
+  for _, w in ipairs(D.weeklies or {}) do
+    if name == w.npc or (npc and npc == w.npcID) then
+      local offered = false
+      for _, q in ipairs(C_GossipInfo.GetAvailableQuests() or {}) do if q.questID == w.id then offered = true end end
+      local p = GS:Progress()
+      p.absent = p.absent or {}
+      p.absent[w.key] = not offered or nil
+    end
+  end
+end)
+
 function GS:AddCatchUpTasks(tasks)
   if not self:IsFresh() then return end
   for i, c in ipairs(D.catchUp or {}) do
@@ -705,6 +845,10 @@ function GS:LogSeason()
   for _, r in ipairs(D.renownGear or {}) do out[#out + 1] = r.faction .. "=" .. tostring((self:RenownLevel(r.faction))) end
   local w = self.db.wahduByChar and self.db.wahduByChar[self.CharKey()]
   if w then out[#out + 1] = fmt("fragments=%d seen=%d", w.last, w.seen) end
+  for _, w in ipairs(D.weeklies or {}) do
+    local state, q, _, text = self:WeeklyState(w)
+    out[#out + 1] = fmt("%s=%s %s %s offered=%s", w.key, state, q and tostring(q.name) or "", text or "", tostring((Offered(w.id))))
+  end
   for _, inv in ipairs({ 1, 3, 5, 7, 10 }) do
     local link = GetInventoryItemLink("player", inv)
     local id = link and select(16, C_Item.GetItemInfo(link))
@@ -815,6 +959,7 @@ function GS:AddExtraTasks(tasks)
     local ok, err = pcall(f, self, tasks)
     if not ok and self.db and self.db.debug then print("|cffff6060GearScout:|r " .. tostring(err)) end
   end
+  Try(self.AddWeeklyTasks)
   Try(self.AddVaultLootTask)
   Try(self.AddWorldQuestTasks)
   Try(self.AddTierTasks)

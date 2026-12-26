@@ -1,4 +1,4 @@
-# GearScout by Sixths (v0.6.8) — weekly ilvl planner for WoW Midnight
+# GearScout by Sixths (v0.6.9) — weekly ilvl planner for WoW Midnight
 
 Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Manual: copy the `GearScout` folder into `World of Warcraft/_retail_/Interface/AddOns/`, then type `/gsc`.
 
@@ -10,6 +10,10 @@ Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Ma
 - Sorts: Recommended (vault goals first, then best per hour), Time, Biggest upgrade, Upgrade/hour.
 - "Minutes I have today" + **Plan it** stars (★) the best set of tasks that fits your time.
 - Bountiful Delves fold in getting a Coffer Key first when you don't have one, using the fastest shard source.
+
+## New in v0.6.9
+- Weekly quests first: a "Pick up your weekly quests" task for Trailing Xal'atath and Unity Against the Void, with one waypoint and a suggested Unity option (Prey or Delves) that overlaps your plan. Matching tasks say "Also counts for..." with your progress and get credit for the reward. Reminds you to turn them in.
+- One Prey task, at the hardest difficulty you should try. Nightmare is suggested from item level 275 (265 for tanks). Hard comes back once your Nightmare gear is done, if it would still help.
 
 ## New in v0.6.8
 - Waypoint pin next to the current task on the tracker, and "Set waypoint" in the right-click menu. Uses TomTom, or the game's own map pin without it. Covers world quests, Silvermoon vendors, Prey hunts, Bountiful Delves, event and Delve entrances.

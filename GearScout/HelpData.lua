@@ -13,7 +13,7 @@ ns.HelpData = {
     ["prey_"] = {
       what = "A Prey hunt is a solo quest where you track down and fight a dangerous elite who also hunts you. Harder difficulties drop better gear.",
       where = "Start from Astalor in Silvermoon, the main Prey hub. Pick Normal, Hard or Nightmare.",
-      tip = "Fastest way: go to the \"Prey:\" world quest, clear the traps and red Anguish around it, and save looted traps for ambushes. Gear is limited to 2 per week for each difficulty; dying costs progress.",
+      tip = "Try the hardest difficulty you can: Nightmare is manageable early, especially for tanks. Fastest way: go to the \"Prey:\" world quest, clear the traps and red Anguish around it, and save looted traps for ambushes. Gear is limited to 2 per week for each difficulty; dying costs progress.",
     },
     ["dng_heroic"] = {
       what = "Heroic dungeons are five-player dungeons run at Heroic difficulty. Bosses drop gear, and each run counts toward the Dungeons row of your Great Vault.",
@@ -170,10 +170,10 @@ ns.HelpData = {
       where = "Do three world quests in a zone, then look for the Special Assignment marker on that zone's map.",
       tip = "Each zone has its own assignments. Only the first two caches each week give gear.",
     },
-    ["event_apex"] = {
-      what = "The Apex Cache is the weekly reward for finishing Unity Against the Void. It holds gold, crests, Coffer Key Shards and sometimes gear.",
-      where = "Turn in the meta quest to Lady Liadrin in Silvermoon after you finish the week's world activities.",
-      tip = "Do the other event tasks first. The weekly quest is only complete when you have done enough of them.",
+    ["weekly_"] = {
+      what = "Trailing Xal'atath and Unity Against the Void are the big weekly quests. Things you already do count toward them, so pick them up before you start.",
+      where = "Vereesa Windrunner and Lady Liadrin stand together by the Great Vault in Silvermoon.",
+      tip = "Unity lets you choose what counts: pick something already in your plan, such as Prey or Delves. Trailing Xal'atath may only be offered every other week.",
     },
   },
 

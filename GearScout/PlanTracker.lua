@@ -695,6 +695,10 @@ ev:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
 ev:RegisterEvent("WEEKLY_REWARDS_UPDATE")
 ev:RegisterEvent("CURRENCY_DISPLAY_UPDATE")
 ev:RegisterEvent("BAG_UPDATE_DELAYED")
+ev:RegisterEvent("QUEST_ACCEPTED")
+ev:RegisterEvent("QUEST_TURNED_IN")
+ev:RegisterEvent("QUEST_REMOVED")
+ev:RegisterEvent("GOSSIP_CLOSED")
 ev:SetScript("OnEvent", function(_, event)
   if not GS.db then return end
   if event == "PLAYER_LOGIN" then

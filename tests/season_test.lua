@@ -249,8 +249,55 @@ ok(GS:SetWaypoint({ id = "agmera_buy" }) == "map pin" and pinned[1] == 2393, "wi
 ok(GS:SetWaypoint({ id = "mplus" }) == nil and printed[#printed]:find("couldn't"), "says so when there's no spot")
 print = realPrint; ns.Tracker = nil
 
+-- Prey: one task, hardest first
+local role, flagged, onq, objs, ready = "DAMAGER", {}, {}, {}, {}
+function GetSpecializationRole() return role end
+C_TaskQuest = nil
+C_QuestLog.IsQuestFlaggedCompleted = function(q) return flagged[q] or false end
+C_QuestLog.IsOnQuest = function(q) return onq[q] or false end
+C_QuestLog.GetQuestObjectives = function(q) return objs[q] end
+C_QuestLog.ReadyForTurnIn = function(q) return ready[q] or false end
+local function preys() local n, l = 0, nil; for _, x in ipairs(GS:BuildTasks()) do if x.id:find("^prey_") then n, l = n + 1, x end end return n, l end
+local function at(v) reset(); avg = v; allSlots(v); return preys() end
+local n; n, t = at(275); ok(n == 1 and t.id == "prey_nightmare" and t.detail:find("drop to Prey %(Hard%)"), "damage dealer at 275: Nightmare only")
+n, t = at(274); ok(n == 1 and t.id == "prey_hard" and t.detail:find("drop to Prey %(Normal%)"), "274: Hard")
+role = "TANK"; n, t = at(265); ok(t.id == "prey_nightmare", "tank at 265: Nightmare"); n, t = at(264); ok(t.id == "prey_hard", "tank at 264: Hard"); role = "DAMAGER"
+n, t = at(200); ok(n == 1 and t.id == "prey_normal", "fresh: Normal")
+at(276); for _, x in ipairs(GS:BuildTasks()) do ok(not x.title:find("Prey %(Normal%)") and not x.title:find("Prey %(Hard%)"), "no easier hunts in Vault tasks: " .. x.title) end
+local capped = { prey_nightmare = true }
+ns.Tracker = { Remaining = function(_, k, l) return capped[k] and 0 or l end }
+n, t = at(276); ok(n == 1 and t.id == "prey_hard" and t.detail:find("Prey %(Nightmare%) gear is done"), "Nightmare capped: Hard while 279 still helps")
+n, t = at(285); ok(n == 1 and t.id == "prey_nightmare", "Nightmare capped, Hard gear no help: Nightmare again")
+ns.Tracker = nil
+
+-- weekly quests
+reset(); avg = 285; allSlots(285); t = find("weekly_pickup")
+ok(t and #t.steps == 2 and t.steps[1]:find("Trailing Xal'atath") and t.steps[1]:find("if offered") and t.steps[2]:find("choose Prey"), "both weeklies to pick up: " .. tostring(t and t.steps[2]))
+ok(GS:WayFor(t).title:find("Liadrin"), "one waypoint for both")
+GS.db.activeByChar = {}; local ts2 = GS:BuildTasks(); GS:Plan(ts2, 60); ok(GS.planOrder[1].task.id == "weekly_pickup", "pickup comes first")
+GS.db.activeByChar = { ["Tester-Realm"] = { id = "prey_nightmare", title = "x", t = clock } }
+ts2 = GS:BuildTasks(); GS:Plan(ts2, 60); ok(GS.planOrder[1].task.id == "prey_nightmare" and GS.planOrder[2].task.id == "weekly_pickup", "but doesn't interrupt the active task")
+allSlots(330); avg = 330; ok(find("weekly_pickup") and not find("weekly_pickup").hidden, "still shown when geared (Spark)")
+reset(); avg = 285; allSlots(285); local before = find("prey_nightmare").value
+onq[93910] = true; objs[93910] = { { numFulfilled = 1, numRequired = 3 } }
+t = find("weekly_pickup"); ok(t and #t.steps == 1 and t.steps[1]:find("Xal"), "Unity picked up: only the other one left")
+t = find("prey_nightmare"); ok(t.value > before and t.detail:find("^Also counts for Unity %(1/3%)"), "hunts credited with progress: " .. t.detail)
+ok(not (find("delve") or { detail = "" }).detail:find("Unity"), "Delves not credited for the Prey option")
+objs[93910][1].numFulfilled = 3; ready[93910] = true; t = find("weekly_turnin")
+ok(t and t.steps[1]:find("Unity Against the Void %(Prey%) to Lady Liadrin"), "turn-in reminder")
+onq[93910], ready[93910] = nil, nil; flagged[93744], flagged[93910] = true, true
+ok(not find("weekly_turnin") and #find("weekly_pickup").steps == 1, "Unity done")
+onq[98172] = true; ok(not find("weekly_pickup"), "nothing left to pick up")
+ok((find("dng_m0") or {}).detail:find("Trailing Xal"), "dungeons count for Trailing Xal'atath")
+flagged[98172] = true; onq[98172] = nil; ok(not find("weekly_pickup"), "both done")
+flagged = {}; GS:Progress().absent = { xal = true }; ok(#find("weekly_pickup").steps == 1, "not offered this week")
+ok(not find("event_apex"), "old Apex Cache task is gone")
+t = find("prey_nightmare"); ok(t.notes and table.concat(t.notes, " "):find("Nightmarish Task"), "flute note")
+flagged[94446] = true; t = find("prey_nightmare"); ok(not table.concat(t.notes or {}, " "):find("Nightmarish Task"), "flute note gone once done")
+flagged = {}
+
 -- help exists for every new task
-for _, id in ipairs({ "agmera_", "aztarec", "info_talebound", "labyrinth_myth" }) do ok(ns.HelpData.tasks[id], "help for " .. id) end
+for _, id in ipairs({ "weekly_", "agmera_", "aztarec", "info_talebound", "labyrinth_myth" }) do ok(ns.HelpData.tasks[id], "help for " .. id) end
 
 if bad > 0 then print("FAIL " .. bad); os.exit(1) end
 print("all passed (" .. pass .. ")")
