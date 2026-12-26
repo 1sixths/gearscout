@@ -386,7 +386,7 @@ function GS:AddPreyTasks(tasks)
         id = "prey_" .. p.key, cat = "loot", title = p.label, mins = pm, solo = true,
         learned = learned, timingNote = Own(own),
         value = left > 0 and ToAvg(self:ItemGain(loot)) or 0, count = math.max(1, left),
-        src = { kind = "prey", id = p.key },
+        src = { kind = "prey", id = p.key }, steps = p.key ~= "normal" and D.preySteps or nil,
         detail = left > 0
           and fmt("Loot %d (%d/%d gear left this week). +%d key shards. World vault %d.",
             loot, left, p.lootLimit, D.preyShards, p.vault)

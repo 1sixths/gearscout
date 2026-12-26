@@ -1,4 +1,4 @@
-# GearScout by Sixths (v0.6.6) — weekly ilvl planner for WoW Midnight
+# GearScout by Sixths (v0.6.7) — weekly ilvl planner for WoW Midnight
 
 Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Manual: copy the `GearScout` folder into `World of Warcraft/_retail_/Interface/AddOns/`, then type `/gsc`.
 
@@ -10,6 +10,12 @@ Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Ma
 - Sorts: Recommended (vault goals first, then best per hour), Time, Biggest upgrade, Upgrade/hour.
 - "Minutes I have today" + **Plan it** stars (★) the best set of tasks that fits your time.
 - Bountiful Delves fold in getting a Coffer Key first when you don't have one, using the fastest shard source.
+
+## New in v0.6.7
+- Agmera's Champion boxes: tells you to buy one when you have 750 Voidlight Marl, or suggests random Nightmare hunts to farm it. Ranks high when many slots are below 292 and fades as they fill.
+- Steps for finishing Prey hunts quickly, on the task and the tracker.
+- Azta'rec's one-time Hero and Myth crests, hidden once your character has beaten him.
+- Optional note for unclaimed Talebound gear caches (never part of your plan), and a line about the Omnium Folio in the "?" guide.
 
 ## New in v0.6.6
 - Item levels corrected: Mythic+ drops from +6 up, raid Great Vault rewards and Heroic dungeons. +5 and +9 keys added (Myth crests start at +9). Real crest amounts for Delves.

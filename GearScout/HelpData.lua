@@ -13,7 +13,7 @@ ns.HelpData = {
     ["prey_"] = {
       what = "A Prey hunt is a solo quest where you track down and fight a dangerous elite who also hunts you. Harder difficulties drop better gear.",
       where = "Start from Astalor in Silvermoon, the main Prey hub. Pick Normal, Hard or Nightmare.",
-      tip = "End-of-hunt gear is limited to 2 per week for each difficulty, so extra hunts only help Vault credit and shards.",
+      tip = "Fastest way: go to the \"Prey:\" world quest, clear the traps and red Anguish around it, and save looted traps for ambushes. Gear is limited to 2 per week for each difficulty; dying costs progress.",
     },
     ["dng_heroic"] = {
       what = "Heroic dungeons are five-player dungeons run at Heroic difficulty. Bosses drop gear, and each run counts toward the Dungeons row of your Great Vault.",
@@ -114,6 +114,21 @@ ns.HelpData = {
       what = "Wah'du gives six quests per character, each worth one Mythical Soul Fragment. Three fragments buy a Myth item, so you can get two in total.",
       where = "Wah'du stands just inside the Labyrinth of Kindo'jan in Eversong Woods. His quests need a chamber on Tier 8 or higher.",
       tip = "Missed weeks can be caught up. Buy these before using the Catalyst or crafting in that slot. Guides disagree on whether he sells weapons, so check his stock.",
+    },
+    ["agmera_"] = {
+      what = "Agmera sells a Warbound box with one random Champion item for 750 Voidlight Marl. It's a solo way to fill slots far below 292.",
+      where = "Agmera is in the Silvermoon Bazaar (42.2, 58.6). For random hunts, talk to Astalor in Silvermoon.",
+      tip = "Random hunts unlock at Prey rank 2 and Nightmare at rank 4. A geared character can farm the Marl and send the box to an alt.",
+    },
+    ["aztarec"] = {
+      what = "Azta'rec is this season's Delve boss. Each difficulty gives crests once per character: 30 Hero on ?, then 30 Hero and 30 Myth on ??.",
+      where = "Venomfall Deeps, on the north side of the Coiled Isle.",
+      tip = "Clear a Tier 7 Delve with a life left to open ?, and a Tier 10 to open ??. You can bring a group. If you beat ? already, skip straight to ??.",
+    },
+    ["info_talebound"] = {
+      what = "Talebound is a separate story mode. A few first clears give gear caches, once for your whole Warband. It's optional and never part of your plan.",
+      where = "Play it from character select. Collect the caches from the Traveling Raven near the Great Vault in Silvermoon.",
+      tip = "Save a Hero cache for the character that needs it most. This note goes away once the stories are finished.",
     },
     ["event_vaults"] = {
       what = "Vaults of Atal'Utek is a group event on the Coiled Isle. Defeat the Ancient Foe boss of the week within 10 minutes for gear and crests.",
@@ -230,6 +245,8 @@ ns.HelpData = {
       text = "Right-click a task for Do this now, Skip for now (until logout), Skip for this week, More info, or Never suggest this." },
     { title = "Tracker",
       text = "The tracker is a small window with your next tasks. Use the Planner button to open the full planner, click a task for details, and collapse the Next and Vault sections." },
+    { title = "Omnium Folio (optional)",
+      text = "Its runes on Quel'Danas are optional and add only a very small amount of power, so GearScout doesn't plan for them." },
     { title = "Testing log",
       text = "The Testing log records what the addon saw while you play. Sending it to the developer helps fix wrong times, missing rewards and bad suggestions." },
   },

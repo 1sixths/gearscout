@@ -111,6 +111,44 @@ ns.Tracker = { log = {}, IsLogging = function() return true end, AddLog = functi
 GS:BuildTasks(); GS:BuildTasks()
 ok(#logged == 1 and logged[1]:find("^season adventurer cost=20"), "season snapshot logged once")
 ns.Tracker = nil
---NEXT--
+
+-- Agmera and Marl
+local MARL = 3316
+reset(); allSlots(285); avg = 285; cur[MARL] = 1600
+t = find("agmera_buy"); ok(t and t.count == 2 and near(t.value, 7 / 16), "buy with 1600 Marl: two boxes")
+ok(not find("agmera_farm"), "no farming while a box is affordable")
+cur[MARL] = 100; t = find("agmera_farm")
+ok(t and t.hidden and t.reason:find("first"), "weekly Nightmare hunts come first")
+ns.Tracker = { Remaining = function() return 0 end }
+t = find("agmera_farm"); ok(t and not t.hidden and t.count == 4 and t.value >= 7 / 16 * 200 / 750 - 1e-6, "650 Marl short = 4 hunts")
+allSlots(292); t = find("agmera_farm"); ok(not t, "no Marl farming once every slot is 292")
+ns.Tracker = nil
+
+-- Prey tips
+reset(); t = find("prey_nightmare"); ok(t and t.steps and t.steps[1]:find("world quest"), "hunt steps")
+
+-- Azta'rec
+reset(); tracks[1] = "Hero 1/6"; t = find("aztarec")
+ok(t and t.title:find("%(%?%): 30 Hero crests") and t.value > 0, "? at Tier 8 gear: " .. tostring(t and t.title))
+local realInfo = GetAchievementInfo
+function GetAchievementInfo(id) if id == 63331 then return id, "My Venomous Nemesis", 0, true, 1, 1, 1, "", 0, 1, "", false, true end return realInfo(id) end
+ok(not find("aztarec"), "? hidden once beaten")
+avg = 310; t = find("aztarec"); ok(t and t.title:find("%?%?") and t.title:find("30 Myth"), "?? when geared")
+earned[63332] = "alt"; ok(find("aztarec"), "an alt's kill doesn't hide it (per character)")
+earned[63332] = "me"; ok(not find("aztarec"), "?? hidden once beaten")
+GetAchievementInfo = realInfo
+
+-- Talebound note
+reset(); t = find("info_talebound"); ok(t and #t.steps == 2, "caches that aren't upgrades are left out")
+allSlots(285); t = find("info_talebound")
+ok(t and #t.steps == 3 and t.cat == "blocked", "three caches listed, information only")
+earned[64423] = "alt"; t = find("info_talebound"); ok(t and #t.steps == 2, "earned by anyone in the Warband is dropped")
+earned[64424] = "alt"; earned[64425] = "alt"; ok(not find("info_talebound"), "note gone when all are earned")
+reset(); local ts = GS:BuildTasks(); GS:Plan(ts, 600)
+for _, x in ipairs(ts) do if x.id == "info_talebound" then ok(not x.planned, "never planned") end end
+
+-- help exists for every new task
+for _, id in ipairs({ "agmera_", "aztarec", "info_talebound", "labyrinth_myth" }) do ok(ns.HelpData.tasks[id], "help for " .. id) end
+
 if bad > 0 then print("FAIL " .. bad); os.exit(1) end
 print("all passed (" .. pass .. ")")

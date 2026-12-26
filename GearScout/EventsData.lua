@@ -65,7 +65,7 @@ ns.Data.events = {
     cacheItemIDs = {}, cacheNames = { "Avid Learner's Supply Pack", "Pinnacle Cache" },
     gear = { ilvl = 279, note = PINNACLE_NOTE .. " Veteran ilvl not stated by source.", firstTwoOnly = true },
     shards = nil, crests = { crest = "veteran", amount = 20 },
-    other = "Short relic scenario; 1,000 Hara'ti rep and a decor item. Renown 8 belt quest (Champion 1/6).", approx = true,
+    other = "Short relic scenario; 1,000 Hara'ti rep and a decor item. Renown 8 belt quest (Veteran).", approx = true,
     source = "https://warcraft.wiki.gg/wiki/Legends_of_the_Haranir" },
 
   -- Stormarion Assault (Voidstorm): runs every 30 min; 5 min setup + 3 waves. Weekly -> Victorious Stormarion Pinnacle Cache.
@@ -165,6 +165,26 @@ ns.Data.renownGear = {
   { faction = "Silvermoon Court",    renown = 9, invSlot = 1,  track = "Veteran",  ilvl = 279, mins = 30, how = "Quest: complete Saltheril's Soiree" },
   { faction = "Hara'ti",             renown = 8, invSlot = 6,  track = "Veteran",  ilvl = 279, mins = 25, how = "Quest: find a relic in Legends of the Haranir" },
   { faction = "The Singularity",     renown = 7, invSlot = 13, track = "Veteran",  ilvl = 279, mins = 25, how = "Quest: win a Stormarion Assault" },
+}
+
+-- Agmera (Silvermoon 42.2, 58.6) sells a Warbound box with one random Champion 1/6 item.
+-- Marl per random Nightmare hunt: https://www.method.gg/guides/new-and-best-ways-to-farm-voidlight-marl-in-midnight-patch-12-0-5
+-- (from patch 12.0.5: verify in Season 2). Currency ID: https://warcraft.wiki.gg/wiki/Voidlight_Marl
+ns.Data.agmera = { currencyID = 3316, cost = 750, ilvl = 292, perHunt = 200 }
+
+-- Azta'rec, the season's boss delve. Crests are one time per character; group kills count.
+-- Sources: https://www.icy-veins.com/wow/aztarec-delve-guide ,
+--   https://www.icy-veins.com/wow/news/this-delve-boss-ignores-the-weekly-crest-cap-in-midnight-season-2/
+-- hardID = "Purging the Poison" (??). "My Venomous Nemesis" (either difficulty) has no confirmed ID, so
+-- it is matched by name among the achievements next to it.
+ns.Data.aztarec = { hardID = 63332, anyName = "My Venomous Nemesis", idFrom = 63325, idTo = 63340,
+  easy = { minIlvl = 290, mins = 12, hero = 30 }, hard = { minIlvl = 308, mins = 20, hero = 30, myth = 30 } }
+
+-- Talebound caches from the Traveling Raven: once per Warband. IDs from ptr.wowdb.com.
+ns.Data.talebound = {
+  { id = 64423, text = "Finish any story on Normal: Champion cache", ilvl = 292 },
+  { id = 64424, text = "Finish any story on Veteran: Hero cache", ilvl = 305 },
+  { id = 64425, text = "Finish any story on Heroic: Hero cache", ilvl = 305 },
 }
 
 -- Queue requirements. Source: https://warcraft.wiki.gg/wiki/Midnight_Season_2

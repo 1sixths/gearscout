@@ -36,7 +36,7 @@ On top of that it adds:
 | EffectData.lua | Researched trinket/weapon effects; 31 of 33 proc rates are from Wowhead (`/cn/` mirror shows "每分钟触发 N 次"); `dpsBaseline` table |
 | Core.lua | Task model, `BuildTasks`, greedy `Plan`, per-character progress, skip kinds (now/week/never), `WhyText`, `VaultGrid`, `TaskTab` |
 | Crests.lua | Crest upgrade rows: ranked by sim % per crest; skips slots Best gear replaces. `MistEarned`/`RankCost` = Warband half price; free ranks come from `C_ItemUpgrade.GetHighWatermarkForItem`; trade-ups need the achievement on that character |
-| Sources.lua | Vault loot, world quests, tier/Catalyst (cap 4; order: kept by Best gear → track → ilvl → token boss not killed), events, Labyrinth, renown, catch-up |
+| Sources.lua | Vault loot, world quests, tier/Catalyst (cap 4; order: kept by Best gear → track → ilvl → token boss not killed), events, Labyrinth, Wah'du, renown (only once reached), Agmera/Marl, Azta'rec, Talebound note, catch-up, `LogSeason` |
 | Effects.lua | Parses tooltip effect text and estimates value (on-use uptime, RPPM procs with ICD, stacks, damage procs as % of a baseline) |
 | Sim.lua | Stat sim: item value, Best gear search, EquipAll, vendor list, tooltip lines, `/gsc sim/compare/effects/weights` |
 | Tracker.lua | Detects completions (container opens, Prey by title, delves, dungeons, M+, raid bosses), learns times/ilvls, testing log (cap 1000) |
@@ -82,23 +82,34 @@ Sixths Scout Helper uploads the saved file (`GearScout.lua`) to the Cloudflare D
 - Useful commands: `/gsc sim`, `/gsc compare`, `/gsc effects [item]`, `/gsc weights`, `/gsc learned`, `/gsc weekly`, `/gsc slack <n>`, `/gsc resetweek`.
 
 ## Status
-- **v0.6.5** (2026-12-26). Effects are valued from links only, and Equip all checks itself afterwards. The tests reproduce Sam's trinket flip-flop on v0.6.4 and pass on v0.6.5. Not yet confirmed in game.
+- **v0.6.7** (2026-12-26). v0.6.6 and v0.6.7 shipped together after comparing GearScout with https://altgearer.com/. Offline tests pass; **nothing since v0.6.3 is confirmed in game**. Sam will test later.
+- v0.6.6: corrected item levels, achievement-based crest costs, free ranks, trade-ups, Wah'du, renown.
+- v0.6.7: Agmera and Marl farming, Prey steps, Azta'rec, Talebound note.
 
 ## Next up
 Each of these needs Sam's OK first.
-1. **Confirm v0.6.4/0.6.5 in game.**
+1. **Confirm v0.6.4 to v0.6.7 in game.** Read Sam's log first: the `season` line shows what the game reported.
    - Equip all should settle in one click, with no trinket flip.
    - Tracker menu, collapse toggles and the help popups.
    - Vendor list should no longer show Keepsake, Shroud of Cooperation, Wrap of Unity or Draenic Philosopher's Stone.
    - Crests should skip slots Best gear replaces.
    - Probe: after 3+ fights, `/gsc effects` shows "your damage from recent fights".
+   - Crest costs and "free" ranks match the upgrade vendor, on a main and on an alt.
+   - Marl per random Nightmare hunt (200 is a pre-Season 2 figure) and whether Wah'du sells weapons (sources disagree).
+   - Wah'du fragments earned before v0.6.6 can't be detected, only ones that reach the bags after it.
+   - Azta'rec hides after a kill; the ? kill is matched by the English achievement name.
 2. **v0.7: crafting.**
    - Suggest crafted pieces and embellishments (max 2).
    - Recraft suggestions.
    - Compare items as if enchanted and gemmed ("only better if enchanted").
 3. **"How you play" weighting.** Use the probe's per-spell damage and active time to adjust stat weights or effect values.
 4. **Bag icons.** Coin for safe to vendor, green arrow for upgrade. Ask Sam which bag addon he uses, if any; he hadn't answered.
-5. **Smaller gaps.**
+5. **From the AltGearer comparison, not built yet.**
+   - Gilded Stashes: Tier 11 Bountiful Delves, 5 Myth crests each, up to 4 a week, no key needed (Delver's Journey rank 4).
+   - Voidcores (bonus rolls at Vault item level) and Venomstones (10 push a maxed weapon, trinket or neck past its cap).
+   - Order advice: Wah'du before Catalyst and crafting; milestones such as "first +6" and "one +10 a week".
+   - Treat sim gains under about 0.5% as a tie.
+6. **Smaller gaps.**
    - Help text for task ids `caches` and `level`.
    - Proc rate for Jan'thrazet.
    - The random Normal/Timewalking dungeon (Shadowlands reward quest) isn't timed; only difficulties 2/23 are tracked.

@@ -45,6 +45,14 @@ ns.Data = {
     { key = "nightmare", label = "Prey (Nightmare)", loot = 292, vault = 305, minIlvl = 286, mins = 20, lootLimit = 2 },
   },
   preyShards = 75,
+  -- Fastest way through a Hard or Nightmare hunt (the tracker shows the first three).
+  preySteps = {
+    "Go to the \"Prey:\" world quest on your map: its traps are clustered there",
+    "Disarm traps and click the red Anguish on the way; finish the world quest if you still need progress",
+    "Keep looted traps for ambushes: using one on your target makes it flee",
+    "Loot the Anguish it leaves behind after an ambush",
+    "Nightmare: an Afflicted Soul (Tier 6+ Bountiful Delves) speeds up the hunt and adds a Champion item once a week",
+  },
 
   -- Ritual Sites: World-row vault credit only (loot not modelled).
   ritualSites = {

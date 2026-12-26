@@ -2,7 +2,7 @@
 -- the Labyrinth, renown gear and fresh-90 catch-up. Hooked in through GS:AddExtraTasks().
 local ADDON, ns = ...
 local GS, D = ns.GS, ns.Data
-local max, min, floor, fmt = math.max, math.min, math.floor, string.format
+local max, min, floor, ceil, fmt = math.max, math.min, math.floor, math.ceil, string.format
 
 local function ToAvg(g) return g / D.ilvlSlots end
 local function Eff(t) t.mins = max(1, t.mins or 1); t.eff = (t.value or 0) / (t.mins / 60); return t end
@@ -510,6 +510,80 @@ function GS:AddRenownTasks(tasks)
   end
 end
 
+-- Voidlight Marl -> Agmera's Champion boxes: buy when you can afford one, else farm random Nightmare hunts.
+function GS:AddAgmeraTasks(tasks)
+  local A = D.agmera
+  local info = A and C_CurrencyInfo and C_CurrencyInfo.GetCurrencyInfo(A.currencyID)
+  if not info then return end
+  local marl = info.quantity or 0
+  local gain = ToAvg(self:ItemGain(A.ilvl)) -- random slot, so this fades as slots pass 292
+  if gain <= 0 then return end
+  if marl >= A.cost then
+    tasks[#tasks + 1] = Eff({ id = "agmera_buy", cat = "loot", solo = true, mins = 3, value = gain,
+      count = floor(marl / A.cost), title = fmt("Buy Agmera's Champion box (%d)", A.ilvl),
+      detail = fmt("You have %d Voidlight Marl; each box costs %d and holds one random Champion %d item. Warbound, so any of your characters can use it.",
+        marl, A.cost, A.ilvl) })
+    return
+  end
+  local p
+  for _, x in ipairs(D.prey) do if x.key == "nightmare" then p = x end end
+  if not p or not self:Ok(p.minIlvl) then return end
+  local hunts = ceil((A.cost - marl) / A.perHunt)
+  local m, own = self:PreyMins(p)
+  local t = { id = "agmera_farm", cat = "loot", solo = true, approx = true, mins = m, timingNote = own and "your avg" or nil,
+    value = gain * A.perHunt / A.cost, count = hunts, steps = D.preySteps, src = { kind = "prey", id = "nightmare" },
+    title = "Random Nightmare hunt for Voidlight Marl",
+    detail = fmt("%d of %d Marl for Agmera's Champion %d box: about %d more hunt%s at %d each. Ask Astalor for a random hunt and pick the Marl reward.",
+      marl, A.cost, A.ilvl, hunts, hunts == 1 and "" or "s", A.perHunt) }
+  if self:WeeklyLeft("prey_nightmare", p.lootLimit) > 0 and self.AddHidden then
+    self.AddHidden(tasks, t, "Do this week's Nightmare hunts first: they give gear as well as Marl.")
+    return
+  end
+  tasks[#tasks + 1] = Eff(t)
+end
+
+-- Earned by this character / by anyone in the Warband.
+local function Achieved(id, name)
+  if not GetAchievementInfo then return false, false end
+  local r = { pcall(GetAchievementInfo, id) }
+  if not r[1] or (name and r[3] ~= name) then return false, false end
+  return r[14] and true or false, r[5] and true or false
+end
+
+function GS:AddAztarecTask(tasks)
+  local A = D.aztarec
+  if not A or not self.CrestGain or Achieved(A.hardID) then return end
+  local easyDone = false
+  for id = A.idFrom, A.idTo do if Achieved(id, A.anyName) then easyDone = true end end
+  local hard = self:Ok(A.hard.minIlvl)
+  local v = hard and A.hard or A.easy
+  if not hard and easyDone then return end
+  local value = ToAvg(self:CrestGain("hero", v.hero) + (v.myth and self:CrestGain("myth", v.myth) or 0))
+  local t = { id = "aztarec", cat = "loot", solo = true, mins = v.mins, value = value, approx = true,
+    title = fmt("Azta'rec (%s): %d Hero%s crests", hard and "??" or "?", v.hero, v.myth and fmt(" + %d Myth", v.myth) or ""),
+    detail = "One time per character, in Venomfall Deeps on the north side of the Coiled Isle. "
+      .. (hard and "Opens after a Tier 10 Delve with a life left." or "Opens after a Tier 7 Delve with a life left.")
+      .. " Group kills count." }
+  if not self:Ok(v.minIlvl) and self.AddHidden then
+    self.AddHidden(tasks, t, fmt("Usually needs ilvl %d+ (you're %.0f).", v.minIlvl, self.avg))
+    return
+  end
+  tasks[#tasks + 1] = Eff(t)
+end
+
+-- Information only, never planned: it means playing a separate game mode.
+function GS:AddTaleboundNote(tasks)
+  local steps = {}
+  for _, c in ipairs(D.talebound or {}) do
+    local _, warband = Achieved(c.id)
+    if not warband and self:ItemGain(c.ilvl) > 0 then steps[#steps + 1] = c.text end
+  end
+  if #steps == 0 or not GetAchievementInfo then return end
+  tasks[#tasks + 1] = { id = "info_talebound", cat = "blocked", solo = true, mins = 1, value = 0, eff = 0, steps = steps,
+    title = fmt("Optional: %d Talebound gear cache%s", #steps, #steps == 1 and "" or "s"),
+    detail = "Once per Warband, from the separate Talebound mode. Collect them from the Traveling Raven near the Great Vault in Silvermoon." }
+end
+
 function GS:AddCatchUpTasks(tasks)
   if not self:IsFresh() then return end
   for i, c in ipairs(D.catchUp or {}) do
@@ -542,6 +616,8 @@ function GS:LogSeason()
   for _, r in ipairs(D.renownGear or {}) do out[#out + 1] = r.faction .. "=" .. tostring((self:RenownLevel(r.faction))) end
   local w = self.db.wahduByChar and self.db.wahduByChar[self.CharKey()]
   if w then out[#out + 1] = fmt("fragments=%d seen=%d", w.last, w.seen) end
+  local marl = D.agmera and C_CurrencyInfo.GetCurrencyInfo(D.agmera.currencyID)
+  out[#out + 1] = "marl=" .. tostring(marl and marl.quantity)
   T:AddLog("season", table.concat(out, "; "))
 end
 
@@ -558,6 +634,9 @@ function GS:AddExtraTasks(tasks)
   Try(self.AddLabyrinthTask)
   Try(self.AddWahduTask)
   Try(self.AddRenownTasks)
+  Try(self.AddAgmeraTasks)
+  Try(self.AddAztarecTask)
+  Try(self.AddTaleboundNote)
   Try(self.AddCatchUpTasks)
   if self.AddCrestTradeTasks then Try(self.AddCrestTradeTasks) end
   Try(self.LogSeason)
