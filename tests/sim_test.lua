@@ -226,6 +226,7 @@ ns.EffectData = {
 }
 load("Style.lua"); load("Effects.lua"); load("StatOrders.lua"); load("Sim.lua")
 local Sim = ns.Sim
+Sim.trinketRule = false -- the search tests below use trinkets as plain items; the rule has its own block at the end
 ok(Sim and Sim.BestGear and Sim.ItemDelta and Sim.UpgradeDelta and Sim.VendorList and Sim.KeepsSlot and Sim.EquipAll, "Sim API present")
 ok(Sim:Ready(), "Ready with spec + item APIs")
 ok(Sim:SpecName(1467) == "Devastation" and Sim:SpecName(1468) == "Preservation", "SpecName")
@@ -662,7 +663,7 @@ do
   local an = E:AnalyzeLink(procT)
   ok(an and an.ok, "proc trinket analysable")
   local r = E:Estimate(an, est)
-  ok(near(r.statAvg.haste, 1200 * 2 / 60 * 15) and r.extraPct == 0, "proc stat avg = amount * rppm/60 * duration (default rppm)")
+  ok(near(r.statAvg.haste, 1200 * (1 - math.exp(-2 / 60 * 15))) and r.extraPct == 0, "proc stat avg = amount * uptime, overlaps not counted twice")
   ok(r.reasons[1] == "assumed proc rate" and r.confidence == "low", "unknown rppm -> assumed proc rate, low confidence")
   local useT = tr("Int Use Trinket", { "Use: Increases Intellect by 3,000 for 20 sec. (2 Min Cooldown)" })
   r = E:Estimate(E:AnalyzeLink(useT), est)
@@ -672,10 +673,10 @@ do
   ok(near(r.statAvg.agi, 2400 * 10 / 90 * 0.85), "primary stat resolves to the spec's primary")
   local stackT = tr("Stack Trinket", { "Equip: Your spells have a chance to grant 100 Mastery for 10 sec, stacking up to 5 times." })
   r = E:Estimate(E:AnalyzeLink(stackT), est)
-  ok(near(r.statAvg.mastery, 100 * (2 / 60 * 10) * 3), "stacking uses (stacks+1)/2")
+  ok(near(r.statAvg.mastery, 100 * (1 - math.exp(-2 / 60 * 10)) * 3), "stacking uses (stacks+1)/2")
   local dataT = tr("Data Rppm Trinket", { "Equip: Your attacks have a chance to grant 1,200 Haste for 15 sec." })
   r = E:Estimate(E:AnalyzeLink(dataT), est)
-  ok(near(r.statAvg.haste, 1200 * 1 / 60 * 15) and #r.reasons == 0 and r.confidence == "high", "data rppm used, no assumption")
+  ok(near(r.statAvg.haste, 1200 * (1 - math.exp(-1 / 60 * 15))) and #r.reasons == 0 and r.confidence == "high", "data rppm used, no assumption")
   local icdT = tr("Icd Trinket", { "Equip: Your attacks have a chance to grant 1,200 Haste for 15 sec." })
   r = E:Estimate(E:AnalyzeLink(icdT), est)
   ok(near(r.statAvg.haste, 1200 * (60 / 60) / 60 * 15), "icd caps the proc rate (4 rppm, 60s icd -> 1/min)")
@@ -774,12 +775,12 @@ do
   -- tooltip
   clearBags(); equip(13, pl1); equip(14, pl2); Sim:Invalidate()
   local tl = tip(dmgT)
-  ok(#tl == 2 and tl[1][1]:find("GearScout: %+") and tl[2][1] == "Estimate: includes special effects (assumed proc rate, rough damage baseline)"
+  ok(#tl == 2 and tl[1][1]:find("GearScout: %+") and tl[2][1]:find("^Rough guess") and tl[2][1]:find("assumed proc rate, rough damage baseline")
     and tl[2][2] == tl[2][3], "tooltip: second grey estimate line with reasons: " .. tostring(tl[2] and tl[2][1]))
   ok(#tip(plainClone) == 1, "plain item keeps a single tooltip line")
   equip(13, procT); equip(14, procT); Sim:Invalidate()
   tl = tip(tr("Plain Cmp", {}, 305))
-  ok(#tl == 2 and tl[2][1]:find("^Estimate: includes special effects"), "estimate note also when the compared equipped item is an estimate")
+  ok(#tl == 2 and tl[2][1]:find("^Rough guess"), "estimate note also when the compared equipped item is an estimate")
   tl = tip(newTrinket)
   ok(#tl == 1 and tl[1][1]:find("special effect"), "unparseable still 'check yourself' with no estimate line")
 
@@ -935,7 +936,7 @@ do
     local an = E:AnalyzeLink(martyr)
     ok(an.ok and an.effects[1].stat == "int" and an.effects[1].amount == 59, "ally part ignored: int 59")
     local est = E:Estimate(an, { primKey = "int", role = "DAMAGER", avgIlvl = 300 })
-    ok(near(est.statAvg.int, 59 * 2 / 60 * 10) and est.statAvg.primary == nil, "10s assumed, no ally stat")
+    ok(near(est.statAvg.int, 59 * (1 - math.exp(-2 / 60 * 10))) and est.statAvg.primary == nil, "10s assumed, no ally stat")
     local has = false
     for _, r in ipairs(est.reasons) do if r == "assumed duration" then has = true end end
     ok(has, "reason 'assumed duration'")
@@ -1433,6 +1434,72 @@ do
   SlashCmdList.GEARSCOUT("stats all Mastery 1200 > haste = crit > vers"); ok(printed[1]:find("Mastery to 1,200"), "/gsc stats all")
   SlashCmdList.GEARSCOUT("stats banana"); ok(printed[2]:find("banana"), "/gsc stats error")
   SlashCmdList.GEARSCOUT("stats reset"); ok(printed[3]:find("removed"), "/gsc stats reset")
+end
+
+-- trinket rules: Sam's three trinkets, PvP, ties, rough guesses --------------------------------------
+do
+  UI.frame:Hide(); curSpec = 1; Sim.trinketRule = nil
+  local keep, savedData = {}, ns.EffectData
+  for p = 1, 17 do keep[p] = equipped[p]; equipped[p] = nil end
+  clearBags()
+  local real = {}; assert(loadfile("../GearScout/EffectData.lua"))("GearScout", real)
+  local E = ns.Effects
+  ns.EffectData = real.EffectData
+  local function tr(name, il, st, lines, id) local l, t = mk(name, "INVTYPE_TRINKET", 4, 0, il, st, { lines = lines }); if id then ITEMS[t.id] = nil; t.id = id; ITEMS[id] = t; l = l:gsub("item:%d+", "item:" .. id) end return l end
+  local insignia = tr("Venomous Aspirant's Insignia of Alacrity", 259, stats(0, 0, 100, 0, 0), {
+    "Equip: Your spells and abilities have a chance to grant 198 primary stat for 20 sec.", "Gladiator's Distinction (0/2)",
+    "(2) Set: Increases your Intellect by 20% and your Stamina by 5% when in Arenas, Battlegrounds, and War Mode.",
+    "Equip: Increases item level to a minimum of 331 in Arenas, Battlegrounds, and War Mode." }, 270558)
+  local core = tr("Lightspire Core", 292, stats(121, 0, 0, 0, 0), { "Equip: You are embraced by the Light, increasing Mastery by 95.\n\nYour damaging spells and abilities can call a beam of radiant light nearby. Standing in the light blesses you with 166 Mastery while you stand in it." }, 250214)
+  local relic = tr("Sethraliss' Defiled Relic", 292, stats(121, 0, 0, 0, 0), { "Use: Curse the target with a Rotten Wound, dealing 86,775 Nature damage over 15 sec.\nWhile the wound persists, your damaging spells have a high chance to deepen the wound, inflicting an additional 5,423 Nature damage. (2 Min Cooldown)" }, 158368)
+  local o = { primKey = "int", role = "DAMAGER", avgIlvl = 266 }
+  local function est(l) local a = E:AnalyzeLink(l); ok(a.ok, "readable: " .. l:match("%[(.-)%]")); return E:Estimate(a, o) end
+  ok(near(est(insignia).statAvg.int, 198 * (1 - math.exp(-0.5)), 1e-6), "Insignia: 1.5 per minute, about 39% uptime")
+  ok(near(est(core).statAvg.mastery, 95 + 166 * (1 - math.exp(-1.25 / 60 * 12)), 1e-6), "Lightspire: the constant 95 Mastery plus the light")
+  local base = real.EffectData.dpsBaseline.DAMAGER[266] or select(1, E:Baseline("DAMAGER", 266))
+  local saveOwn = Sim.OwnDPS; Sim.OwnDPS = function() return nil end
+  ok(near(est(relic).extraPct, (86775 + 5 * 5423) / 120 * 0.85 / E:Baseline("DAMAGER", 266) * 100, 1e-6), "Defiled Relic: wound plus about 5 extra hits")
+  Sim.OwnDPS = saveOwn
+  ok(E:Lookup(1, "Venomous Gladiator's Insignia of Alacrity").rppm == 1.5 and E:Lookup(1, "Plain Thing") == nil, "every Insignia uses the rate")
+  local function rows(prof) Sim:Invalidate(); local r = Sim:BestGear(1467, prof or "st"); local by = {}; for _, s in ipairs(r.swaps) do by[s.to or "?"] = s end return by, r end
+  equip(13, relic); equip(14, core); bag(insignia)
+  local by = rows(); ok(not by[insignia], "PvP trinket never suggested")
+  ok(tip(insignia)[1][1]:find("PvP trinket, not rated"), "and its tooltip says why")
+  equip(13, insignia); clearBags(); bag(relic); by = rows(); ok(by[relic] and not by[relic].check, "a worn PvP trinket is replaced")
+  -- ties and guesses
+  equip(1, mk("Big Helm", "INVTYPE_HEAD", 4, 3, 300, stats(3000, 500, 500, 500, 500)))
+  equip(13, tr("Old Rock", 292, stats(121, 0, 0, 0, 0), {})); clearBags()
+  local newRock = tr("New Rock", 295, stats(130, 0, 0, 0, 0), {}); bag(newRock)
+  local r; by, r = rows(); ok(by[newRock] and by[newRock].tie and by[newRock].blocked and near(r.total, 0), "a hair better is a tie and isn't counted")
+  ok(tip(newRock)[1][1]:find("about equal"), "tooltip says about equal")
+  local n = #equippedCalls; Sim:EquipAll(r, { includeCheck = true }); runTimers(); ok(#equippedCalls == n, "Equip all leaves ties alone")
+  clearBags(); local bigProc = tr("Guess Rock", 295, stats(121, 0, 0, 0, 0), { "Equip: Your spells have a chance to grant 900 Haste for 20 sec." }); bag(bigProc)
+  by, r = rows(); ok(by[bigProc] and by[bigProc].rough and by[bigProc].check and near(r.total, 0), "a win that rests on a guess is only listed")
+  clearBags(); local high = tr("High Rock", 306, stats(140, 0, 0, 0, 0), { "Equip: Your spells have a chance to grant 90 Haste for 20 sec." }); bag(high)
+  by = rows(); ok(by[high] and not by[high].check, "13+ item levels higher still replaces it")
+  -- mixed pools settle in one Equip all with the rule on
+  local seed = 11
+  local function rnd(a, b) seed = (seed * 16807) % 2147483647; return a + seed % (b - a + 1) end
+  for case = 1, 20 do
+    clearBags(); equip(13, nil); equip(14, nil)
+    local pool = {}
+    for i = 1, 7 do pool[i] = tr("T" .. case .. "_" .. i, rnd(280, 306), stats(rnd(60, 200), rnd(0, 200), 0, 0, 0), rnd(1, 2) == 1 and { "Equip: Your spells have a chance to grant " .. rnd(50, 900) .. " Haste for 15 sec." } or {}) end
+    equip(13, pool[1]); equip(14, pool[2]); for i = 3, 7 do bag(pool[i]) end
+    local _, r1 = rows()
+    Sim:EquipAll(r1); for _ = 1, 8 do runTimers() end
+    local _, r2 = rows()
+    local left = 0; for _, s in ipairs(r2.swaps) do if not s.check then left = left + 1 end end
+    ok(left == 0, "trinket pool " .. case .. " settles in one go")
+  end
+  equip(13, tr("Old Rock", 292, stats(121, 0, 0, 0, 0), {})); equip(14, core)
+  UI.frame:Show(); clearBags(); bag(newRock); Sim:Invalidate(); GS.db.simProfile = "st"; UI:Refresh()
+  local t = {}
+  for i = 1, UI.pools.text.n do t[#t + 1] = UI.pools.text.items[i]._text end
+  ok(table.concat(t, "\n"):find("Old Rock %(292%) or New Rock %(295%)   about equal, keeping yours"), "planner shows the tie")
+  UI.frame:Hide(); GS.db.simProfile = "auto"
+  ns.EffectData = savedData
+  for p = 1, 17 do equipped[p] = keep[p] end
+  clearBags(); Sim:Invalidate()
 end
 
 print = nil

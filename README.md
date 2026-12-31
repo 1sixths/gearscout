@@ -1,4 +1,4 @@
-# GearScout by Sixths (v0.6.13) — weekly ilvl planner for WoW Midnight
+# GearScout by Sixths (v0.6.14) — weekly ilvl planner for WoW Midnight
 
 Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Manual: copy the `GearScout` folder into `World of Warcraft/_retail_/Interface/AddOns/`, then type `/gsc`.
 
@@ -10,6 +10,16 @@ Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Ma
 - Sorts: Recommended (vault goals first, then best per hour), Time, Biggest upgrade, Upgrade/hour.
 - "Minutes I have today" + **Plan it** stars (★) the best set of tasks that fits your time.
 - Bountiful Delves (Tier 8) fold in getting a Coffer Key first when you don't have one, using the fastest shard source. Below Tier 8 it tells you to save your keys.
+
+## New in v0.6.14
+- Trinkets are treated as the rough guess they are:
+  - PvP trinkets are never suggested for raid or dungeons.
+  - Trinkets within 1% of yours are "about equal" and yours stays on.
+  - A trinket that only wins because of an effect read from its text is listed as a rough guess, not equipped for you. One that's 13 or more item levels higher still replaces yours.
+- Proc trinkets no longer count overlapping procs twice, so many are worth a little less. The PvP Insignia uses its real proc rate.
+- An always-on stat and a proc in the same effect (Lightspire Core) are both counted. Sethraliss' Defiled Relic counts its extra hits.
+- Voidlight Marl: once half or fewer of your slots can still use a 292, Agmera's box and the Marl hunts are marked as a gamble, with better uses for the Marl.
+- The gear list refreshes when you change hero talents.
 
 ## New in v0.6.13
 - **New Stats page** (Gear & crests > Stats), with dropdowns instead of a text box.

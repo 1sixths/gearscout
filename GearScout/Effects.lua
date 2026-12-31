@@ -107,8 +107,8 @@ local function StripAlly(lower)
   return lower
 end
 
-local function FindDamage(lower)
-  local i = 1
+local function FindDamage(lower, from)
+  local i = from or 1
   while true do
     local s, e, n = lower:find("(%d+%.?%d*)", i)
     if not s then return nil end
@@ -116,7 +116,7 @@ local function FindDamage(lower)
     local after = lower:sub(e + 1, e + 50)
     if after:sub(1, 1) ~= "%" then
       local mid = after:match("^%s*([%a ]-)damage")
-      if mid and #mid <= 28 and not TIME_WORDS[FirstWord(mid) or ""] then return Num(n) end
+      if mid and #mid <= 28 and not TIME_WORDS[FirstWord(mid) or ""] then return Num(n), e + 1 end
     end
   end
 end
@@ -197,8 +197,35 @@ local function FindStacks(lower)
   return nil
 end
 
+-- "You are embraced by the Light, increasing Mastery by 95. Your spells can call a beam ... 166 Mastery": the first
+-- sentence is always on, the rest is a proc. Returns the always-on stats and the text that is left.
+local CONDITIONS = { "chance", "for %d", "while", "when", "%f[%a]can%f[%A]", "each", "every", "stack", "up to", "after",
+  "until", "%f[%a]if%f[%A]", "during", "damage", "heal", "absorb", "ally", "allies" }
+local function SplitAlwaysOn(text)
+  local rest, stats = {}, {}
+  for sentence in (text:gsub("[\r\n]+", "\1"):gsub("%.%s+", ".\1") .. "\1"):gmatch("([^\1]*)\1") do
+    local lower = Decomma(sentence:lower())
+    local plain = lower:find("%d") ~= nil
+    for _, c in ipairs(CONDITIONS) do if lower:find(c) then plain = false end end
+    local found = plain and FindStats(lower) or {}
+    if #found > 0 then for _, st in ipairs(found) do stats[#stats + 1] = st end
+    elseif sentence:find("%S") then rest[#rest + 1] = sentence end
+  end
+  return stats, table.concat(rest, " ")
+end
+
 -- one tooltip paragraph -> zero or more effects
 local function ParseText(trigger, text)
+  local always = {}
+  if trigger == "equip" then
+    local stats, rest = SplitAlwaysOn(text)
+    if #stats > 0 and rest:find("%d") then
+      for _, st in ipairs(stats) do
+        always[#always + 1] = { trigger = trigger, kind = "stat_proc", stat = st.stat, amount = st.amount, always = true, text = text }
+      end
+      text = rest
+    end
+  end
   local lower = StripAlly(Decomma(text:lower()))
   local common = {
     trigger = trigger, duration = FindDuration(lower), cooldown = FindCooldown(lower), stacks = FindStacks(lower),
@@ -211,7 +238,9 @@ local function ParseText(trigger, text)
     return e
   end
   local list = {}
-  local dmg, heal = FindDamage(lower), FindHeal(lower)
+  local dmg, dmgEnd = FindDamage(lower)
+  local heal = FindHeal(lower)
+  common.dmg2 = dmg and FindDamage(lower, dmgEnd) or nil
   local absorb = FindAbsorb(lower)
   for _, st in ipairs(FindStats(lower)) do
     list[#list + 1] = mk({ kind = (trigger == "use") and "stat_use" or "stat_proc", stat = st.stat, amount = st.amount })
@@ -227,6 +256,7 @@ local function ParseText(trigger, text)
       list[1] = mk({ kind = "unknown", unparsed = true })
     end
   end
+  for _, e in ipairs(always) do list[#list + 1] = e end
   return list
 end
 
@@ -277,7 +307,11 @@ function Effects:Lookup(itemID, name)
   local D = Data()
   local items = D and D.items
   if type(items) ~= "table" then return nil end
-  return (itemID and items[itemID]) or (name and items[name]) or nil
+  local d = (itemID and items[itemID]) or (name and items[name]) or nil
+  if not d and name then
+    for _, f in ipairs(D.families or {}) do if name:find(f.match, 1, true) then return f end end
+  end
+  return d
 end
 
 local function KindCategory(kind)
@@ -285,6 +319,7 @@ local function KindCategory(kind)
 end
 
 local function ApplyEntry(e, d)
+  if e.always then return end
   if d.kind and d.kind ~= "mixed" then
     local cat0, cat1 = KindCategory(e.kind), KindCategory(d.kind)
     e.kind = d.kind
@@ -293,6 +328,9 @@ local function ApplyEntry(e, d)
       e.amount = e.amount or e.altAmount
       e.unparsed = nil
     end
+  end
+  if d.hits2 and e.dmg2 and e.amount and not e.counted2 then
+    e.amount, e.counted2 = e.amount + e.dmg2 * d.hits2, true
   end
   if d.stat then e.stat = d.stat; e.unparsed = nil end
   for _, k in ipairs({ "rppm", "icd", "duration", "cooldown", "stacks" }) do
@@ -343,7 +381,7 @@ function Effects:Analyze(input)
     if not used and effs[1] then ApplyEntry(effs[1], entry) end
   end
   for _, e in ipairs(effs) do
-    e.passive = e.trigger == "equip" and not e.chance and not e.duration and KindCategory(e.kind) == "stat" and not e.rppm
+    e.passive = e.always or e.trigger == "equip" and not e.chance and not e.duration and KindCategory(e.kind) == "stat" and not e.rppm
       and not e.icd and true or false
   end
   -- no Equip/Use/Chance-on-hit text at all: a normal item, nothing to value
@@ -445,7 +483,8 @@ function Effects:Estimate(an, opts)
         local ppm = e.rppm
         if not ppm then ppm = defRppm; reason("assumed proc rate", 1) end
         if e.icd and e.icd > 0 then ppm = min(ppm, 60 / e.icd) end
-        uptime = min(1, ppm / 60 * dur)
+        if e.icd and e.icd >= dur then uptime = min(1, ppm / 60 * dur) -- can't overlap itself
+        else uptime = 1 - math.exp(-ppm / 60 * dur) end -- a proc while it's already up only refreshes it
       end
       local factor = 1
       if e.stacks and e.stacks > 1 then

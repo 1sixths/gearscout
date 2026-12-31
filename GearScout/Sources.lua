@@ -607,6 +607,18 @@ function GS:AddRenownTasks(tasks)
   end
 end
 
+-- A box is a random slot. Once few slots can still use one it's a gamble (Sam's rule: keep the task, but say so
+-- and name better uses for the Marl). Returns the short step and the full note, or nil.
+function GS:MarlGamble()
+  local A = D.agmera
+  local use, all = 0, #self.slots
+  for _, lv in ipairs(self.slots) do if lv < A.ilvl then use = use + 1 end end
+  if use == 0 or use * 2 > all then return nil end
+  return fmt("GAMBLE: only %d of your %d slots can still use a %d item", use, all, A.ilvl),
+    fmt("This is a gamble: a box is a random slot, and only %d of your %d can still use a %d. Only do this if you have no other purpose for Voidlight Marl, like gearing alts or buying your weekly Nebulous Voidcore bonus roll (%s Marl from Orin Straylight).",
+      use, all, A.ilvl, "2,000")
+end
+
 -- Voidlight Marl -> Agmera's Champion boxes: buy when you can afford one, else farm random Nightmare hunts.
 function GS:AddAgmeraTasks(tasks)
   local A = D.agmera
@@ -615,11 +627,12 @@ function GS:AddAgmeraTasks(tasks)
   local marl = info.quantity or 0
   local gain = ToAvg(self:ItemGain(A.ilvl)) -- random slot, so this fades as slots pass 292
   if gain <= 0 then return end
+  local short, long = self:MarlGamble()
   if marl >= A.cost then
     tasks[#tasks + 1] = Eff({ id = "agmera_buy", cat = "loot", solo = true, mins = 3, value = gain,
       count = floor(marl / A.cost), title = fmt("Buy Agmera's Champion box (%d)", A.ilvl),
       detail = fmt("You have %d Voidlight Marl; each box costs %d and holds one random Champion %d item. Warbound, so any of your characters can use it.",
-        marl, A.cost, A.ilvl) })
+        marl, A.cost, A.ilvl), steps = short and { short } or nil, notes = long and { long } or nil })
     return
   end
   local p
@@ -627,8 +640,11 @@ function GS:AddAgmeraTasks(tasks)
   if not p or not self:PreyOk(p) then return end
   local hunts = ceil((A.cost - marl) / A.perHunt)
   local m, own = self:PreyMins(p)
-  local t = { id = "agmera_farm", cat = "loot", solo = true, approx = true, mins = m, timingNote = own and "your avg" or nil,
-    value = gain * A.perHunt / A.cost, count = hunts, steps = D.preySteps, src = { kind = "prey", id = "nightmare" },
+  local steps = {}
+  for i, s in ipairs(D.preySteps or {}) do steps[i] = s end
+  if short then table.insert(steps, 1, short) end
+  local t = { id = "agmera_farm", notes = long and { long } or nil, cat = "loot", solo = true, approx = true, mins = m, timingNote = own and "your avg" or nil,
+    value = gain * A.perHunt / A.cost, count = hunts, steps = steps, src = { kind = "prey", id = "nightmare" },
     title = "Random Nightmare hunt for Voidlight Marl",
     detail = fmt("%d of %d Marl for Agmera's Champion %d box: about %d more hunt%s at %d each. Ask Astalor for a random hunt and pick the Marl reward.",
       marl, A.cost, A.ilvl, hunts, hunts == 1 and "" or "s", A.perHunt) }

@@ -970,6 +970,14 @@ local function Pct(ctx, totNew, tierNew, totOld, tierOld)
 end
 
 -- Slots an item may take when searching (ignores where it is worn now).
+local function IsPvP(info)
+  if info.pvp then return true end
+  local n = tostring(info.name or "")
+  return n:find("Gladiator's", 1, true) or n:find("Combatant's", 1, true) or n:find("Aspirant's", 1, true)
+end
+-- PvP trinkets are never suggested for raid or dungeons (a worn one can still be replaced).
+local function PvPTrinket(it) return it.info.equipLoc == "INVTYPE_TRINKET" and not it.pos0 and IsPvP(it.info) and true or false end
+
 local function SearchPositions(it, ctx)
   local loc = it.info.equipLoc
   local base = LOC_POS[loc]
@@ -1206,7 +1214,7 @@ local function BuildPool(ctx, eq, bags)
     if e and not Locks(e) then add(e) end
   end
   for _, it in ipairs(bags.all) do
-    if not (it.info.pending) then add(it) end
+    if not it.info.pending and not PvPTrinket(it) then add(it) end
   end
   -- a start-independent estimate of your total weighted stats, to turn "% of output" effects into stat units
   ctx.v0 = nil
@@ -1451,6 +1459,49 @@ local function Starts(S)
   return starts
 end
 
+-- Trinkets are mostly their effects, and an effect read from a tooltip is a rough guess. A worn trinket is only
+-- replaced when the slot was empty, it's a PvP trinket, it's a better copy of the same one, the new one is 13+ item
+-- levels higher, or it wins by 1% or more even with its own effect counted as nothing. Anything else is listed for
+-- the player to judge, never counted or equipped.
+local TRINKET_TIE = 1.0
+Sim.TRINKET_TIE = TRINKET_TIE
+local function TrinketVerdict(new, old, gain, plainGain)
+  if gain <= 0 then return "worse" end
+  if not old or IsPvP(old.info) or (new.info.itemID and new.info.itemID == old.info.itemID) then return "swap" end
+  if (new.ilvl or 0) >= (old.ilvl or 0) + OUTCLASS_ILVL then return "swap" end
+  if gain < TRINKET_TIE then return "tie" end
+  if new.info.fx and plainGain < TRINKET_TIE then return "rough" end
+  return "swap"
+end
+
+local function HoldTrinkets(S, L)
+  local ctx, eq, score = S.ctx, S.eq, S.score
+  S.held = {}
+  if Sim.trinketRule == false then return L end -- tests of the search itself switch the rule off
+  for _ = 1, 2 do
+    local worst
+    for _, pos in ipairs({ 13, 14 }) do
+      local new, old = L[pos], eq[pos]
+      if new and old and new ~= old and L[13] ~= old and L[14] ~= old then
+        local keep, plain = Copy(L), Copy(L)
+        keep[pos], plain[pos] = old, NoFx(new)
+        if Valid(keep, ctx) then
+          local base = score(Eval(ctx, keep))
+          local gain, plainGain = score(Eval(ctx, L)) - base, score(Eval(ctx, plain)) - base
+          local v = TrinketVerdict(new, old, gain, plainGain)
+          if v ~= "swap" and (not worst or gain < worst.gain) then
+            worst = { pos = pos, it = new, gain = gain, verdict = v, L = keep }
+          end
+        end
+      end
+    end
+    if not worst then break end
+    L = worst.L
+    S.held[worst.pos] = worst
+  end
+  return L
+end
+
 -- Full optimisation. Returns { L, score, ctx, eq, pool, posCands, tot0, tier0, ... }
 local function Optimize(ctx, eq, bags)
   ResolveSet(ctx, eq, bags.all)
@@ -1515,6 +1566,7 @@ local function Optimize(ctx, eq, bags)
     end
   end
 
+  L = HoldTrinkets(S, L)
   S.L = L
   S.total = score(Eval(ctx, L)) - S.score0
   return S
@@ -1730,11 +1782,25 @@ function Sim:BestGear(specID, profile, opts)
     end
   end
 
+  -- trinkets that looked better on paper but are too close, or rest on a guessed effect
+  for _, pos in ipairs({ 13, 14 }) do
+    local h = D.held[pos]
+    if h and h.verdict ~= "worse" and h.gain > 0.05 and not byPos[pos] then
+      local e = SwapEntry(pos, h.it, eq[pos])
+      e.check, e.pct = true, nil
+      e.blocked = h.verdict == "tie" or nil
+      e.tie, e.rough = h.verdict == "tie" or nil, h.verdict == "rough" and h.gain or nil
+      e.reason = e.tie and "about equal, keeping yours" or fmt("rough guess %+.1f%%", h.gain)
+      swaps[#swaps + 1] = e
+      byPos[pos] = e
+    end
+  end
+
   -- special-effect items that could not be valued and did not win on base stats: listed, never counted
   local chosen = {}
   for _, it in pairs(L) do chosen[it] = true end
   for _, it in ipairs(bags.checks) do
-    if not chosen[it] then
+    if not chosen[it] and not PvPTrinket(it) then
       local pos, low
       for _, p in ipairs(Positions(it, ctx)) do
         if not byPos[p] then
@@ -1759,7 +1825,7 @@ function Sim:BestGear(specID, profile, opts)
     if Locks(e) and not byPos[pos] then
       local best
       for _, it in ipairs(bags.all) do
-        if not it.info.check and not it.info.pending and not chosen[it] and PosOK(it, pos, ctx)
+        if not it.info.check and not it.info.pending and not chosen[it] and not PvPTrinket(it) and PosOK(it, pos, ctx)
           and (it.ilvl or 0) > (e.ilvl or 0) and (not best or it.ilvl > best.ilvl) then best = it end
       end
       if best then
@@ -2070,12 +2136,6 @@ local function GroupNeed(info, ctxDual)
   return 1
 end
 
-local function IsPvP(info)
-  if info.pvp then return true end
-  local n = tostring(info.name or "")
-  return n:find("Gladiator's", 1, true) or n:find("Combatant's", 1, true) or n:find("Aspirant's", 1, true)
-end
-
 -- fresh look at the tooltip of a carried item: does it have any Equip/Use/Chance-on-hit text?
 local function BagItemHasEffectText(it)
   local data
@@ -2316,6 +2376,21 @@ local function TipFor(link)
     cache.tip[key] = eqLine or false
     return eqLine
   end
+  local tInfo = ItemInfo(link)
+  local trinket = tInfo and tInfo.equipLoc == "INVTYPE_TRINKET"
+  if trinket and IsPvP(tInfo) and Usable(tInfo) then
+    local l = { "GearScout: PvP trinket, not rated for raid or dungeons", 0.6, 0.6, 0.6 }
+    cache.tip[key] = l
+    return l
+  end
+  -- close trinkets are a tie, unless this is another copy of one you wear
+  local copyOf = false
+  for _, p in ipairs({ 13, 14 }) do
+    local e = Equipped()[p]
+    if e and tInfo and e.info.itemID == tInfo.itemID then copyOf = true end
+  end
+  local tieAt = trinket and not copyOf and TRINKET_TIE or 0
+  local function Rate(p) return p ~= 0 and math.abs(p) < tieAt and "about equal" or fmt("%+.1f%%", p) end
   local st, slotName, check, est1 = Sim:ItemDelta(link, "st")
   local aoe, slot2, check2, est2 = Sim:ItemDelta(link, "aoe")
   local line
@@ -2331,10 +2406,11 @@ local function TipFor(link)
       line = { fmt("GearScout: %+.1f%% (raid) / %+.1f%% (dungeons) from base stats: upgrade even before its effect",
         a, b), 0.45, 0.9, 0.45 }
       if est.reason then line.note = { "Effect not valued: " .. est.reason, 0.6, 0.6, 0.6 } end
-    elseif max(a, b) < 0.05 then
+    elseif max(a, b) < 0.05 and (tieAt == 0 or max(a, b) <= -tieAt) then
       line = { "GearScout: worse", 0.55, 0.55, 0.55 }
     else
-      line = { fmt("GearScout: %+.1f%% (raid) / %+.1f%% (dungeons)", a, b), 0.45, 0.9, 0.45 }
+      local up = max(a, b) >= max(tieAt, 0.05)
+      line = { fmt("GearScout: %s (raid) / %s (dungeons)", Rate(a), Rate(b)), up and 0.45 or 0.6, up and 0.9 or 0.6, up and 0.45 or 0.6 }
     end
     if line and est and not est.baseOnly then
       local reasons, seen = {}, {}
@@ -2343,7 +2419,7 @@ local function TipFor(link)
           if not seen[r] then seen[r] = true; reasons[#reasons + 1] = r end
         end
       end
-      local txt = "Estimate: includes special effects"
+      local txt = trinket and "Rough guess: trinket effects are read from the item text" or "Estimate: includes special effects"
       if #reasons > 0 then txt = txt .. " (" .. table.concat(reasons, ", ") .. ")" end
       line.note = { txt, 0.6, 0.6, 0.6 }
     end
@@ -2357,9 +2433,9 @@ local function TipFor(link)
         local p, _, chk = Sim:ItemDelta(link, b.prof, b.specID)
         if p or chk then
           any = true
-          local up = p and p >= 0.05
+          local up = p and p >= max(tieAt, 0.05)
           more[#more + 1] = { fmt("  %s %s: %s", Sim:SpecName(b.specID), PROFILE_LABEL[b.prof],
-            chk and "check yourself" or fmt("%+.1f%%", p)), up and 0.45 or 0.6, up and 0.9 or 0.6, up and 0.45 or 0.6 }
+            chk and "check yourself" or Rate(p)), up and 0.45 or 0.6, up and 0.9 or 0.6, up and 0.45 or 0.6 }
         end
       end
     end

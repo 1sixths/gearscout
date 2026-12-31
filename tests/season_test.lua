@@ -122,6 +122,11 @@ ok(t and t.hidden and t.reason:find("first"), "weekly Nightmare hunts come first
 ns.Tracker = { Remaining = function() return 0 end }
 t = find("agmera_farm"); ok(t and not t.hidden and t.count == 4 and t.value >= 7 / 16 * 200 / 750 - 1e-6, "650 Marl short = 4 hunts")
 allSlots(292); t = find("agmera_farm"); ok(not t, "no Marl farming once every slot is 292")
+-- few slots left for a random box: still a task, but called a gamble
+allSlots(300); gear[7] = 280; gear[8] = 280; t = find("agmera_farm")
+ok(t and not t.hidden and t.steps[1]:find("^GAMBLE: only 2 of your") and #t.steps == #D.preySteps + 1 and t.notes[1]:find("Nebulous Voidcore") and t.notes[1]:find("alts"), "gamble step and note: " .. tostring(t and t.steps[1]))
+cur[MARL] = 800; t = find("agmera_buy"); ok(t and t.steps[1]:find("^GAMBLE") and t.notes[1]:find("no other purpose"), "buying is called a gamble too")
+allSlots(280); t = find("agmera_buy"); ok(t and not t.steps and not t.notes, "no warning while most slots can use one")
 ns.Tracker = nil
 
 -- Prey tips

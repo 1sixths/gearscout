@@ -123,7 +123,7 @@ ns.HelpData = {
     ["agmera_"] = {
       what = "Agmera sells a Warbound box with one random Champion item for 750 Voidlight Marl. It's a solo way to fill slots far below 292.",
       where = "Agmera is in the Silvermoon Bazaar (42.2, 58.6). For random hunts, talk to Astalor in Silvermoon.",
-      tip = "Random hunts unlock at Prey rank 2 and Nightmare at rank 4. A geared character can farm the Marl and send the box to an alt.",
+      tip = "Random hunts unlock at Prey rank 2 and Nightmare at rank 4. A geared character can farm the Marl and send the box to an alt. Marl also buys a weekly Nebulous Voidcore bonus roll (2,000 from Orin Straylight in Silvermoon).",
     },
     ["aztarec"] = {
       what = "Azta'rec is this season's Delve boss. Each difficulty gives crests once per character: 30 Hero on ?, then 30 Hero and 30 Myth on ??.",

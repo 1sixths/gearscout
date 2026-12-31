@@ -513,7 +513,10 @@ pcall(function()
     C_Timer.After(1.5, function()
       wait = false
       local ok, changed = pcall(O.NoteHero, O)
-      if ok and changed then Changed() end
+      if ok and changed then
+        Changed()
+        if ns.UI and ns.UI.Refresh then pcall(ns.UI.Refresh, ns.UI) end
+      end
     end)
   end)
 end)
