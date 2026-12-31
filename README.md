@@ -1,4 +1,4 @@
-# GearScout by Sixths (v0.6.11) — weekly ilvl planner for WoW Midnight
+# GearScout by Sixths (v0.6.12) — weekly ilvl planner for WoW Midnight
 
 Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Manual: copy the `GearScout` folder into `World of Warcraft/_retail_/Interface/AddOns/`, then type `/gsc`.
 
@@ -10,6 +10,15 @@ Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Ma
 - Sorts: Recommended (vault goals first, then best per hour), Time, Biggest upgrade, Upgrade/hour.
 - "Minutes I have today" + **Plan it** stars (★) the best set of tasks that fits your time.
 - Bountiful Delves (Tier 8) fold in getting a Coffer Key first when you don't have one, using the fastest shard source. Below Tier 8 it tells you to save your keys.
+
+## New in v0.6.12
+- **Set your own stat order.** Gear & crests > Edit stats. Type an order (`mastery > haste = crit > vers`), a target (`mastery 1200 > int > haste = crit > vers = mastery`) or exact weights (`mastery 0.6, haste 0.52, crit 0.5, vers 0.4`). Save it for this character or for all your characters with that spec. `/gsc stats` does the same from chat.
+- **Community stat orders** for all 40 specs from Method and Icy Veins, with separate orders per hero talent where the guides give them, picked from the hero talent you use. Checked weekly; the planner shows the sources and date.
+- **My builds.** Tick the spec and content pairs you gear for (raid or dungeons). Tooltips show a line for each, and you can switch between them. Your main build drives the weekly plan and crest advice.
+- Weapon DPS now counts for Strength and Agility specs, so weapon upgrades are worth more than before.
+- Safe to vendor checks your own order, the community order and every hero talent's order before calling an item junk.
+- "Single target" and "multi-target" are now called raid and dungeons.
+- This update adds files: fully restart WoW.
 
 ## New in v0.6.11
 - Coffer Keys are only suggested once Tier 8 Delves are in reach (item level 283, or once you've finished a Tier 8 this week). Before that you get a "Save your Coffer Keys for Tier 8" note, and the Labyrinth is left out because its chests need keys too.

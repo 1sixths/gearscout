@@ -362,6 +362,25 @@ end
 ---------------------------------------------------------------------------
 -- Checkbox with label; :SetChecked / :GetChecked; onClick(self) after the toggle
 ---------------------------------------------------------------------------
+-- One-line text box. onEnter(self, text) runs on Enter, onType(self, text) while typing.
+function S.EditBox(parent, width, onEnter, onType)
+  local e = CreateFrame("EditBox", nil, parent)
+  e:SetSize(width or 240, 30)
+  S.Skin(e, C.ghost, 8, C.border)
+  e:SetFontObject(Font("r13"))
+  e:SetTextColor(C.text[1], C.text[2], C.text[3])
+  e:SetTextInsets(10, 10, 0, 0)
+  e:SetAutoFocus(false)
+  e:SetMaxLetters(200)
+  e:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+  e:SetScript("OnEnterPressed", function(self)
+    self:ClearFocus()
+    if onEnter then onEnter(self, self:GetText()) end
+  end)
+  e:SetScript("OnTextChanged", function(self, user) if user and onType then onType(self, self:GetText()) end end)
+  return e
+end
+
 function S.Checkbox(parent, text, onClick, width)
   local b = CreateFrame("Button", nil, parent)
   b:SetSize(width or 240, 24)

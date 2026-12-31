@@ -42,6 +42,7 @@ local STAT_KEYS = {
   crit = { "ITEM_MOD_CRIT_RATING_SHORT", "ITEM_MOD_CRIT_RATING", "ITEM_MOD_CRIT_MELEE_RATING_SHORT", "ITEM_MOD_CRIT_SPELL_RATING_SHORT" },
   haste = { "ITEM_MOD_HASTE_RATING_SHORT", "ITEM_MOD_HASTE_RATING", "ITEM_MOD_HASTE_MELEE_RATING_SHORT", "ITEM_MOD_HASTE_SPELL_RATING_SHORT" },
   mastery = { "ITEM_MOD_MASTERY_RATING_SHORT", "ITEM_MOD_MASTERY_RATING" },
+  dps = { "ITEM_MOD_DAMAGE_PER_SECOND_SHORT", "ITEM_MOD_DAMAGE_PER_SECOND" },
   vers = { "ITEM_MOD_VERSATILITY", "ITEM_MOD_VERSATILITY_SHORT", "ITEM_MOD_VERSATILITY_RATING_SHORT", "ITEM_MOD_CR_VERSATILITY_SHORT" },
 }
 
@@ -63,6 +64,11 @@ local NO_HOLDABLE = { WARRIOR = true, DEATHKNIGHT = true, DEMONHUNTER = true, HU
 -- Spec IDs that can dual wield (used when IsPlayerSpell(674) is unavailable or for non-active specs).
 local DUAL = { [259] = true, [260] = true, [261] = true, [251] = true, [577] = true, [581] = true, [1480] = true,
   [268] = true, [269] = true, [263] = true, [72] = true }
+-- Attack power from weapons (Strength and Agility specs): 6 per point of weapon DPS, the same 6 the game and
+-- SimulationCraft use. With two weapons it is (main + half of off hand) x 2/3. 1 attack power = 1 main stat.
+local WEAPON_AP = 6
+-- where a loadout's totals keep the part of a stat that comes from trinket procs etc. (not on your character sheet)
+local FXK = { crit = "fcrit", haste = "fhaste", mastery = "fmastery", vers = "fvers" }
 local TITANS_GRIP = { [72] = true }
 
 ---------------------------------------------------------------------------
@@ -257,6 +263,11 @@ function Sim:SpecList()
   return out
 end
 
+function Sim:PrimKey(specID)
+  local sp = SpecInfoByID(specID)
+  return sp and sp.primKey or nil
+end
+
 function Sim:SpecName(specID)
   local sp = SpecInfoByID(specID)
   if sp and sp.name then return sp.name end
@@ -294,11 +305,20 @@ end
 
 local function Profile2(p) return (p == "st") and "st" or "aoe" end
 
-function Sim:Weights(specID, profile)
+-- Weights for a spec + content. Second result: targets { stat = { at = rating, w = weight until reached } }.
+-- Order: your saved order, the community order for your hero talent, then the built-in weights (SpecData).
+-- variant: "base" ignores your own order, "hero:<Name>" takes that hero's community order.
+function Sim:Weights(specID, profile, variant)
   profile = Profile2(profile)
   specID = specID or CurrentSpecID()
   local sp = SpecInfoByID(specID)
   local data = sp and sp.data
+  local rs = sp and ns.Orders and ns.Orders:Resolve(specID, profile, sp.primKey, variant)
+  if rs then
+    local c = {}
+    for k, v in pairs(rs.P.w) do c[k] = v end
+    return c, next(rs.P.tgt) and rs.P.tgt or nil
+  end
   local w = { primary = 1, crit = 0.5, haste = 0.5, mastery = 0.5, vers = 0.5 }
   local src = data and type(data.weights) == "table" and (data.weights[profile] or data.weights.st or data.weights.aoe)
   if src then
@@ -337,8 +357,16 @@ function Sim:Profile()
   return (st > aoe) and "st" or "aoe"
 end
 
-local PROFILE_LABEL = { st = "single target", aoe = "multi-target" }
-function Sim:ProfileLabel(p) return PROFILE_LABEL[p] or "multi-target" end
+local PROFILE_LABEL = { st = "raid", aoe = "dungeons" }
+function Sim:ProfileLabel(p) return PROFILE_LABEL[p] or "dungeons" end
+
+-- The spec + content the weekly plan, crests and tasks are for: your main build, or what you play now.
+function Sim:PlanBuild()
+  local id, p
+  if ns.Orders then id, p = ns.Orders.Split(ns.Orders:Main()) end
+  if id and SpecInfoByID(id) then return id, Profile2(p) end
+  return CurrentSpecID(), self:Profile()
+end
 
 ---------------------------------------------------------------------------
 -- Items
@@ -471,7 +499,7 @@ local function ReadTip(info, link, bag, bslot)
 end
 
 local function NormStats(raw)
-  local st = { str = 0, agi = 0, int = 0, crit = 0, haste = 0, mastery = 0, vers = 0 }
+  local st = { str = 0, agi = 0, int = 0, crit = 0, haste = 0, mastery = 0, vers = 0, dps = 0 }
   if type(raw) ~= "table" then return st end
   for key, names in pairs(STAT_KEYS) do
     local v = 0
@@ -598,7 +626,8 @@ local function StOf(it, primKey)
   if c then return c end
   local s = it.info.stats
   local f = scale or 1
-  c = { prim = (s[primKey] or 0) * f, crit = s.crit * f, haste = s.haste * f, mastery = s.mastery * f, vers = s.vers * f }
+  c = { prim = (s[primKey] or 0) * f, crit = s.crit * f, haste = s.haste * f, mastery = s.mastery * f, vers = s.vers * f,
+    dps = (s.dps or 0) * f }
   if not scale then it.stc[primKey] = c end
   return c
 end
@@ -706,7 +735,7 @@ end
 -- Evaluation context (spec + profile)
 ---------------------------------------------------------------------------
 local function SumEquipped(eq, primKey)
-  local t = { prim = 0, crit = 0, haste = 0, mastery = 0, vers = 0 }
+  local t = { prim = 0, crit = 0, haste = 0, mastery = 0, vers = 0, dps = 0 }
   for _, it in pairs(eq) do
     local s = StOf(it, primKey)
     for k, v in pairs(s) do t[k] = t[k] + v end
@@ -747,9 +776,9 @@ local function AvgIlvl()
   return v
 end
 
-local function GetCtx(specID, profile)
+local function GetCtx(specID, profile, variant)
   profile = Profile2(profile)
-  local key = tostring(specID) .. ":" .. profile
+  local key = tostring(specID) .. ":" .. profile .. (variant and (":" .. variant) or "")
   if cache.ctx[key] then return cache.ctx[key] end
   local sp = SpecInfoByID(specID)
   if not sp then return nil end
@@ -758,9 +787,10 @@ local function GetCtx(specID, profile)
   local base = BaseTotals(sp.primKey)
   local eq = Equipped()
   local eqSum = SumEquipped(eq, sp.primKey)
+  local w, tgt = Sim:Weights(specID, profile, variant)
   local ctx = {
     sp = sp, specID = specID, profile = profile, primKey = sp.primKey,
-    w = Sim:Weights(specID, profile),
+    w = w, tgt = tgt, wdps = sp.primKey ~= "int",
     set = { two = tonumber(set.two) or 2.5, four = tonumber(set.four) or 4.0 },
     base = base,
     naked = { prim = base.prim - eqSum.prim, crit = base.crit - eqSum.crit, haste = base.haste - eqSum.haste,
@@ -807,12 +837,27 @@ local function SetBonus(ctx, n)
   return b
 end
 
+local function WeaponAP(mh, oh)
+  if oh and oh > 0 then return ((mh or 0) + oh / 2) * 2 / 3 * WEAPON_AP end
+  return (mh or 0) * WEAPON_AP
+end
+
 local function Value(ctx, tot)
-  local w = ctx.w
+  local w, tgt = ctx.w, ctx.tgt
   local v = w.primary * tot.prim
+  if ctx.wdps and (tot.mh or tot.oh) then v = v + w.primary * WeaponAP(tot.mh, tot.oh) end
   for _, s in ipairs(ST) do
     local r = tot[s]
-    if r and r > 0 then v = v + w[s] * EffRating(s, r) end
+    if r and r > 0 then
+      local e = EffRating(s, r)
+      v = v + w[s] * e
+      local t = tgt and tgt[s]
+      if t then
+        -- only character-sheet rating counts toward a target, and only up to it
+        local sheet = min(r - (tot[FXK[s]] or 0), t.at)
+        v = v + (t.w - w[s]) * EffRating(s, sheet)
+      end
+    end
   end
   return v
 end
@@ -830,7 +875,8 @@ local function Contrib(ctx, it)
   local cache0 = (not scale) and it.cb and it.cb[ctx]
   if cache0 then return cache0 end
   local s = StOf(it, ctx.primKey)
-  local c = { prim = s.prim, crit = s.crit, haste = s.haste, mastery = s.mastery, vers = s.vers, extra = 0 }
+  local c = { prim = s.prim, crit = s.crit, haste = s.haste, mastery = s.mastery, vers = s.vers, extra = 0, dps = s.dps or 0,
+    fcrit = 0, fhaste = 0, fmastery = 0, fvers = 0 }
   if it.info.fx and not it.nofx then
     local fx = FxOf(it, ctx)
     if fx then
@@ -841,6 +887,7 @@ local function Contrib(ctx, it)
       c.mastery = c.mastery + fx.s.mastery * f
       c.vers = c.vers + fx.s.vers * f
       c.extra = fx.extra * f
+      c.fcrit, c.fhaste, c.fmastery, c.fvers = fx.s.crit * f, fx.s.haste * f, fx.s.mastery * f, fx.s.vers * f
     end
   end
   if not scale then
@@ -854,10 +901,22 @@ local function IsTierPiece(ctx, it, pos)
   return ctx.setID and IS_TIER[pos] and it.info.setID == ctx.setID and (it.ilvl or 0) >= TIER_MIN_ILVL
 end
 
+-- Adds (sign 1) or removes (-1) what an item brings besides its plain stats: weapon DPS by hand, proc stats.
+local function AddSide(ctx, t, c, pos, sign)
+  if ctx.wdps then
+    if pos == 16 then t.mh = t.mh + sign * c.dps elseif pos == 17 then t.oh = t.oh + sign * c.dps end
+  end
+  if ctx.tgt then
+    t.fcrit, t.fhaste = t.fcrit + sign * c.fcrit, t.fhaste + sign * c.fhaste
+    t.fmastery, t.fvers = t.fmastery + sign * c.fmastery, t.fvers + sign * c.fvers
+  end
+end
+
 -- Totals + tier-piece count of a loadout (pos -> item).
 local function Eval(ctx, L)
   local n = ctx.naked
-  local t = { prim = n.prim, crit = n.crit, haste = n.haste, mastery = n.mastery, vers = n.vers, extra = 0 }
+  local t = { prim = n.prim, crit = n.crit, haste = n.haste, mastery = n.mastery, vers = n.vers, extra = 0,
+    mh = 0, oh = 0, fcrit = 0, fhaste = 0, fmastery = 0, fvers = 0 }
   local tier = 0
   for pos, it in pairs(L) do
     local c = Contrib(ctx, it)
@@ -867,6 +926,7 @@ local function Eval(ctx, L)
     t.mastery = t.mastery + c.mastery
     t.vers = t.vers + c.vers
     t.extra = t.extra + c.extra
+    AddSide(ctx, t, c, pos, 1)
     if IsTierPiece(ctx, it, pos) then tier = tier + 1 end
   end
   return t, tier
@@ -876,7 +936,8 @@ local ALLPOS = { 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17 }
 
 -- Eval of L2 reached from L (whose totals are tot/tier) by adding and removing only the items that differ.
 local function EvalFrom(ctx, L, tot, tier, L2)
-  local t = { prim = tot.prim, crit = tot.crit, haste = tot.haste, mastery = tot.mastery, vers = tot.vers, extra = tot.extra }
+  local t = { prim = tot.prim, crit = tot.crit, haste = tot.haste, mastery = tot.mastery, vers = tot.vers, extra = tot.extra,
+    mh = tot.mh, oh = tot.oh, fcrit = tot.fcrit, fhaste = tot.fhaste, fmastery = tot.fmastery, fvers = tot.fvers }
   local tr = tier
   for _, p in ipairs(ALLPOS) do
     local a, b = L[p], L2[p]
@@ -885,12 +946,14 @@ local function EvalFrom(ctx, L, tot, tier, L2)
         local c = Contrib(ctx, a)
         t.prim, t.crit, t.haste = t.prim - c.prim, t.crit - c.crit, t.haste - c.haste
         t.mastery, t.vers, t.extra = t.mastery - c.mastery, t.vers - c.vers, t.extra - c.extra
+        AddSide(ctx, t, c, p, -1)
         if IsTierPiece(ctx, a, p) then tr = tr - 1 end
       end
       if b then
         local c = Contrib(ctx, b)
         t.prim, t.crit, t.haste = t.prim + c.prim, t.crit + c.crit, t.haste + c.haste
         t.mastery, t.vers, t.extra = t.mastery + c.mastery, t.vers + c.vers, t.extra + c.extra
+        AddSide(ctx, t, c, p, 1)
         if IsTierPiece(ctx, b, p) then tr = tr + 1 end
       end
     end
@@ -1034,10 +1097,10 @@ local function WornLowest(L0, it, ctx)
   return pos, low
 end
 
-function Sim:ItemDelta(link, profile)
+function Sim:ItemDelta(link, profile, specID)
   if type(link) ~= "string" or not self:Ready() then return nil end
   profile = Profile2(profile or self:Profile())
-  local sid = CurrentSpecID()
+  local sid = specID or CurrentSpecID()
   local info = ItemInfo(link)
   if not info or not info.gear or not Usable(info) then return nil end
   local ctx = GetCtx(sid, profile)
@@ -1082,8 +1145,9 @@ end
 
 function Sim:UpgradeDelta(invSlot, fromIlvl, toIlvl, profile)
   if not self:Ready() then return 0 end
-  profile = Profile2(profile or self:Profile())
-  local ctx = GetCtx(CurrentSpecID(), profile)
+  local sid, planProf = self:PlanBuild()
+  profile = Profile2(profile or planProf)
+  local ctx = GetCtx(sid, profile)
   local eq = Equipped()
   local it = eq[invSlot]
   if not ctx or not it or it.info.check then return 0 end
@@ -1107,10 +1171,15 @@ local EPS_CLIMB = 1e-7
 local PAIR_TOP = 30
 
 -- weighted linear score of one item (used only to order and cap candidates and to seed the search)
-local function Lin(ctx, it)
+-- push = true counts every target stat at its before-target weight
+local function Lin(ctx, it, push)
   local c = Contrib(ctx, it)
   local w = ctx.w
   local v = w.primary * c.prim + w.crit * c.crit + w.haste * c.haste + w.mastery * c.mastery + w.vers * c.vers
+  if ctx.wdps then v = v + w.primary * c.dps * WEAPON_AP end
+  if push and ctx.tgt then
+    for s, t in pairs(ctx.tgt) do v = v + (t.w - w[s]) * (c[s] - c[FXK[s]]) end
+  end
   if c.extra ~= 0 then v = v + c.extra / (100 * DAMP) * (ctx.v0 or 0) end
   return v
 end
@@ -1164,9 +1233,16 @@ local function BuildPool(ctx, eq, bags)
 end
 
 local function BuildCands(ctx, eq, pool)
-  local posCands = {}
-  local lin = {}
-  for _, it in ipairs(pool) do lin[it] = Lin(ctx, it) end
+  local posCands, pushCands = {}, ctx.tgt and {} or nil
+  local lin, push = {}, {}
+  for _, it in ipairs(pool) do
+    lin[it] = Lin(ctx, it)
+    if ctx.tgt then push[it] = Lin(ctx, it, true) end
+  end
+  local function cmpPush(a, b)
+    if push[a] ~= push[b] then return push[a] > push[b] end
+    return a.skey < b.skey
+  end
   local function cmp(a, b)
     local la, lb = lin[a], lin[b]
     if la ~= lb then return la > lb end
@@ -1188,9 +1264,18 @@ local function BuildCands(ctx, eq, pool)
         if not kept[it] and IsTierPiece(ctx, it, pos) and n < 2 then keep[#keep + 1] = it; kept[it] = true; n = n + 1 end
       end
     end
+    if ctx.tgt then -- also keep the items that are best while a target isn't reached yet
+      table.sort(list, cmpPush)
+      local pk = {}
+      for i = 1, min(CAND_PER_SLOT, #list) do
+        pk[i] = list[i]
+        if not kept[list[i]] then keep[#keep + 1] = list[i]; kept[list[i]] = true end
+      end
+      pushCands[pos] = pk
+    end
     posCands[pos] = keep
   end
-  return posCands, lin
+  return posCands, lin, pushCands
 end
 
 local function PosOK(it, pos, ctx)
@@ -1342,6 +1427,7 @@ local function Starts(S)
     return L
   end
   local starts = { greedy(nil) }
+  if S.pushCands then starts[#starts + 1] = greedy(S.pushCands) end
   if ctx.setID then
     local withTier = {}
     for _, pos in ipairs(TIER_SLOTS) do
@@ -1370,13 +1456,13 @@ local function Optimize(ctx, eq, bags)
   ResolveSet(ctx, eq, bags.all)
   MarkLocks(ctx, eq, bags.all)
   local pool = BuildPool(ctx, eq, bags)
-  local posCands, lin = BuildCands(ctx, eq, pool)
+  local posCands, lin, pushCands = BuildCands(ctx, eq, pool)
   local tot0, tier0 = Eval(ctx, eq)
   local vo = Value(ctx, tot0)
   if vo <= 0 then vo = 1 end
   local k = 100 * DAMP / vo
   local function score(t, tr) return Value(ctx, t) * k + SetBonus(ctx, tr) + (t.extra or 0) end
-  local S = { ctx = ctx, eq = eq, pool = pool, posCands = posCands, lin = lin, score = score, tot0 = tot0, tier0 = tier0,
+  local S = { ctx = ctx, eq = eq, pool = pool, posCands = posCands, lin = lin, pushCands = pushCands, score = score, tot0 = tot0, tier0 = tier0,
     score0 = score(tot0, tier0) }
 
   local starts = { Copy(eq) }
@@ -1437,7 +1523,7 @@ end
 ---------------------------------------------------------------------------
 -- Explanations
 ---------------------------------------------------------------------------
-local STAT_ORDER = { "prim", "crit", "haste", "mastery", "vers" }
+local STAT_ORDER = { "prim", "crit", "haste", "mastery", "vers", "dps" }
 
 local function StatDiffs(ctx, a, b)
   local sa = a and StOf(a, ctx.primKey) or { prim = 0, crit = 0, haste = 0, mastery = 0, vers = 0 }
@@ -1446,7 +1532,9 @@ local function StatDiffs(ctx, a, b)
   for _, k in ipairs(STAT_ORDER) do
     local x = (sa[k] or 0) - (sb[k] or 0)
     local d = (x >= 0) and floor(x + 0.5) or -floor(-x + 0.5)
-    if d ~= 0 then out[#out + 1] = { label = (k == "prim") and ctx.primKey or k, d = d, k = k } end
+    if d ~= 0 and (k ~= "dps" or ctx.wdps) then
+      out[#out + 1] = { label = (k == "prim") and ctx.primKey or (k == "dps") and "weapon dps" or k, d = d, k = k }
+    end
   end
   return out
 end
@@ -1491,7 +1579,7 @@ end
 
 local function WhyText(ctx, newIt, oldIt, tier0, tierF, L)
   local parts = {}
-  local d = DiffText(ctx, newIt, oldIt, 4)
+  local d = DiffText(ctx, newIt, oldIt, ctx.wdps and 5 or 4)
   if d ~= "" then parts[#parts + 1] = d end
   if newIt and newIt.info.check then
     parts[#parts + 1] = "upgrade even before its effect"
@@ -1529,8 +1617,9 @@ local function SwapEntry(pos, fin, orig)
 end
 
 function Sim:BestGear(specID, profile, opts)
-  specID = specID or CurrentSpecID()
-  profile = Profile2(profile or self:Profile())
+  local planSpec, planProf = self:PlanBuild()
+  profile = Profile2(profile or (specID and self:Profile()) or planProf)
+  specID = specID or planSpec
   local res = { swaps = {}, total = 0, specID = specID, profile = profile, ready = false }
   if not self:Ready() or not specID then return res end
   local key = tostring(specID) .. ":" .. profile
@@ -1695,6 +1784,16 @@ function Sim:BestGear(specID, profile, opts)
 
   res.swaps, res.total, res.ready = swaps, PctOf(L), true
   res.setID, res.tier = ctx.setID, tierFinal
+  if ctx.tgt then
+    res.targets = {}
+    for _, s in ipairs(ST) do
+      local t = ctx.tgt[s]
+      if t then
+        res.targets[#res.targets + 1] = { stat = s, at = t.at, now = floor(tot0[s] - tot0[FXK[s]] + 0.5),
+          final = floor(totFinal[s] - totFinal[FXK[s]] + 0.5) }
+      end
+    end
+  end
   if cache.incomplete then
     res.incomplete = true
     res.expires = (GetTime and GetTime() or 0) + 2
@@ -1735,9 +1834,10 @@ end
 -- % change from raising the Best-gear item in `slot` from one item level to another (relative to the final set).
 function Sim:ChosenUpgradeDelta(slot, fromIlvl, toIlvl, profile)
   if not self:Ready() then return 0 end
-  profile = Profile2(profile or self:Profile())
+  local sid, planProf = self:PlanBuild()
+  profile = Profile2(profile or planProf)
   local okB = pcall(self.BestGear, self, nil, profile)
-  local D = okB and cache.bestData[tostring(CurrentSpecID()) .. ":" .. profile]
+  local D = okB and cache.bestData[tostring(sid) .. ":" .. profile]
   if not D then return 0 end
   local it = D.L[slot]
   fromIlvl, toIlvl = tonumber(fromIlvl) or (it and it.ilvl), tonumber(toIlvl)
@@ -1757,7 +1857,7 @@ function Sim:UpgradableBagItems()
   local ok, res = pcall(self.BestGear, self)
   if not ok or not res then return out end
   local profile = res.profile
-  local D = cache.bestData[tostring(CurrentSpecID()) .. ":" .. profile]
+  local D = cache.bestData[tostring(res.specID) .. ":" .. profile]
   local chosen = {}
   if D then for _, it in pairs(D.L) do chosen[it] = true end end
   for _, it in ipairs(BagGear().all) do
@@ -1774,8 +1874,9 @@ end
 -- Returns pct, invSlot.
 function Sim:BagUpgradeDelta(link, toIlvl, profile)
   if not self:Ready() then return nil end
-  profile = Profile2(profile or self:Profile())
-  local ctx = GetCtx(CurrentSpecID(), profile)
+  local sid, planProf = self:PlanBuild()
+  profile = Profile2(profile or planProf)
+  local ctx = GetCtx(sid, profile)
   if not ctx then return nil end
   local eq = Equipped()
   local bags = BagGear()
@@ -1994,7 +2095,7 @@ local function Dominates(o, it)
   if (o.ilvl or 0) < (it.ilvl or 0) then return false, false end
   local a, b = o.info.stats, it.info.stats
   local strict = (o.ilvl or 0) > (it.ilvl or 0)
-  for _, k in ipairs({ "str", "agi", "int", "crit", "haste", "mastery", "vers" }) do
+  for _, k in ipairs({ "str", "agi", "int", "crit", "haste", "mastery", "vers", "dps" }) do
     if (a[k] or 0) < (b[k] or 0) then return false, false end
     if (a[k] or 0) > (b[k] or 0) then strict = true end
   end
@@ -2037,8 +2138,24 @@ function Sim:VendorList()
   local ctxs = {}
   for _, sp in ipairs(specs) do
     for _, prof in ipairs({ "st", "aoe" }) do
-      local c = GetCtx(sp.id, prof)
-      if c then ctxs[#ctxs + 1] = c end
+      -- your own order, the community order, and every hero talent's order: useless under all of them or it stays
+      local variants = { false, "base" }
+      local e = ns.Orders and ns.Orders:Entry(sp.id)
+      for name in pairs(e and e.heroes or {}) do variants[#variants + 1] = "hero:" .. name end
+      for i, v in ipairs(variants) do
+        if i == 1 or ns.Orders then
+          local c = GetCtx(sp.id, prof, v or nil)
+          local dup = false
+          for _, o in ipairs(ctxs) do
+            if c and o.specID == c.specID and not c.tgt and not o.tgt then
+              dup = true
+              for k, x in pairs(c.w) do if o.w[k] ~= x then dup = false end end
+              if dup then break end
+            end
+          end
+          if c and not dup then ctxs[#ctxs + 1] = c end
+        end
+      end
     end
   end
   if #ctxs == 0 then return out end
@@ -2126,6 +2243,9 @@ function Sim:VendorList()
               local a, b = Lin(c, o), Lin(c, it)
               local am, bm = Lin(c, oMax), Lin(c, itMax)
               if a < b - 1e-9 or am < bm - 1e-9 then ok = false; break end
+              if c.tgt and (Lin(c, o, true) < Lin(c, it, true) - 1e-9 or Lin(c, oMax, true) < Lin(c, itMax, true) - 1e-9) then
+                ok = false; break
+              end
               if a ~= b or am ~= bm then allEq = false end
             end
             if ok and allEq and TrackRank(o.info) == rank and o.order >= it.order then ok = false end
@@ -2208,13 +2328,13 @@ local function TipFor(link)
   elseif st or aoe then
     local a, b = st or 0, aoe or 0
     if est and est.baseOnly then
-      line = { fmt("GearScout: %+.1f%% (single target) / %+.1f%% (multi-target) from base stats: upgrade even before its effect",
+      line = { fmt("GearScout: %+.1f%% (raid) / %+.1f%% (dungeons) from base stats: upgrade even before its effect",
         a, b), 0.45, 0.9, 0.45 }
       if est.reason then line.note = { "Effect not valued: " .. est.reason, 0.6, 0.6, 0.6 } end
     elseif max(a, b) < 0.05 then
       line = { "GearScout: worse", 0.55, 0.55, 0.55 }
     else
-      line = { fmt("GearScout: %+.1f%% (single target) / %+.1f%% (multi-target)", a, b), 0.45, 0.9, 0.45 }
+      line = { fmt("GearScout: %+.1f%% (raid) / %+.1f%% (dungeons)", a, b), 0.45, 0.9, 0.45 }
     end
     if line and est and not est.baseOnly then
       local reasons, seen = {}, {}
@@ -2227,6 +2347,23 @@ local function TipFor(link)
       if #reasons > 0 then txt = txt .. " (" .. table.concat(reasons, ", ") .. ")" end
       line.note = { txt, 0.6, 0.6, 0.6 }
     end
+  end
+  -- with builds ticked in "My builds": one line per build instead of raid / dungeons for the current spec
+  local list = ns.Orders and ns.Orders:Tracked() or {}
+  if #list > 0 and not (check or check2) then
+    local more, any = {}, false
+    for _, b in ipairs(list) do
+      if SpecInfoByID(b.specID) then
+        local p, _, chk = Sim:ItemDelta(link, b.prof, b.specID)
+        if p or chk then
+          any = true
+          local up = p and p >= 0.05
+          more[#more + 1] = { fmt("  %s %s: %s", Sim:SpecName(b.specID), PROFILE_LABEL[b.prof],
+            chk and "check yourself" or fmt("%+.1f%%", p)), up and 0.45 or 0.6, up and 0.9 or 0.6, up and 0.45 or 0.6 }
+        end
+      end
+    end
+    if any then line = { "GearScout", 1, 0.82, 0, more = more, note = line and line.note } end
   end
   cache.tip[key] = line or false
   return line
@@ -2244,6 +2381,7 @@ local function OnTooltip(tooltip, data)
   local line = TipFor(link)
   if line then
     tooltip:AddLine(line[1], line[2], line[3], line[4])
+    for _, m in ipairs(line.more or {}) do tooltip:AddLine(m[1], m[2], m[3], m[4]) end
     if line.note then tooltip:AddLine(line.note[1], line.note[2], line.note[3], line.note[4]) end
   end
 end
@@ -2265,7 +2403,12 @@ end
 function Sim:PrintWeights()
   local sid = CurrentSpecID()
   for _, p in ipairs({ "st", "aoe" }) do
-    Say(fmt("%s (%s): %s", self:SpecName(sid), PROFILE_LABEL[p], WeightsText(self:Weights(sid, p))))
+    Say(fmt("%s (%s): %s", self:SpecName(sid), PROFILE_LABEL[p], WeightsText((self:Weights(sid, p)))))
+    if ns.Orders and sid then
+      local info = SpecInfoByID(sid)
+      local t, src = ns.Orders:Status(sid, p, info and info.primKey)
+      Say("  " .. t .. ". " .. src)
+    end
   end
   local sp = SpecInfoByID(sid)
   if not (sp and sp.data) then Say("no spec data for this spec; using generic weights (primary 1, secondaries 0.5).") end
@@ -2276,7 +2419,7 @@ function Sim:PrintSim()
   local sid, prof = CurrentSpecID(), self:Profile()
   Say(fmt("%s, %s%s", self:SpecName(sid), PROFILE_LABEL[prof],
     ((DB() and DB().simProfile) or "auto") == "auto" and " (auto)" or ""))
-  Say("weights: " .. WeightsText(self:Weights(sid, prof)))
+  Say("weights: " .. WeightsText((self:Weights(sid, prof))))
   local res = self:BestGear(sid, prof)
   Say(fmt("best gear from what you carry: %+.1f%% (estimate)", res.total))
   if #res.swaps == 0 then Say("nothing in your bags beats what you wear.") end

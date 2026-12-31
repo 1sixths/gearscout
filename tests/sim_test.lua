@@ -83,6 +83,7 @@ local rawprint = io.write
 ---------------------------------------------------------------------------
 local npass = 0
 local function ok(c, m) if not c then error("FAIL: " .. m, 2) end npass = npass + 1; rawprint("ok  " .. m .. "\n") end
+local function fmt2(x) return string.format("%.3f", x) end
 local function near(a, b, eps) return a and b and math.abs(a - b) <= (eps or 1e-6) end
 local function runTimers() local t = timers; timers = {}; for _, fn in ipairs(t) do fn() end end
 
@@ -223,7 +224,7 @@ ns.EffectData = {
     TANK = { [266] = 60000, [280] = 70000, [295] = 80000, [310] = 90000, [325] = 100000 },
   },
 }
-load("Style.lua"); load("Effects.lua"); load("Sim.lua")
+load("Style.lua"); load("Effects.lua"); load("StatOrders.lua"); load("Sim.lua")
 local Sim = ns.Sim
 ok(Sim and Sim.BestGear and Sim.ItemDelta and Sim.UpgradeDelta and Sim.VendorList and Sim.KeepsSlot and Sim.EquipAll, "Sim API present")
 ok(Sim:Ready(), "Ready with spec + item APIs")
@@ -543,7 +544,7 @@ local function tip(link)
 end
 clearBags(); Sim:Invalidate()
 local tl = tip(better)
-ok(#tl == 1 and tl[1][1]:find("GearScout: %+%d+%.%d%% %(single target%) / %+%d+%.%d%% %(multi%-target%)"), "tooltip line: " .. tostring(tl[1] and tl[1][1]))
+ok(#tl == 1 and tl[1][1]:find("GearScout: %+%d+%.%d%% %(raid%) / %+%d+%.%d%% %(dungeons%)"), "tooltip line: " .. tostring(tl[1] and tl[1][1]))
 tl = tip(worse); ok(#tl == 1 and tl[1][1] == "GearScout: worse" and tl[1][2] == tl[1][3], "tooltip 'worse' in grey")
 tl = tip(newTrinket); ok(#tl == 1 and tl[1][1]:find("special effect"), "tooltip special effect")
 tl = tip(cloth); ok(#tl == 0, "no tooltip line for unusable item")
@@ -1299,6 +1300,115 @@ SlashCmdList.GEARSCOUT("weights"); ok(#printed >= 2, "/gsc weights prints")
 local saveSim = ns.Sim; ns.Sim = nil
 UI:Refresh(); ok(true, "Gear tab without Sim doesn't error")
 ns.Sim = saveSim
+
+-- stat orders, targets, weapon DPS, My builds ------------------------------------------------------
+do
+  local O = ns.Orders
+  UI.frame:Hide()
+  curSpec = 1; clearBags()
+  local keep = {}
+  for p = 1, 17 do keep[p] = equipped[p]; equipped[p] = nil end
+  local br = { crit = BASE_RATING.crit, haste = BASE_RATING.haste, mastery = BASE_RATING.mastery, vers = BASE_RATING.vers }
+  BASE_RATING.crit, BASE_RATING.haste, BASE_RATING.mastery, BASE_RATING.vers = 100, 100, 100, 100
+  -- a target switches which ring wins
+  local rM = mk("Mastery Ring", "INVTYPE_FINGER", 4, 0, 300, stats(100, 0, 0, 300, 0))
+  local rH = mk("Haste Ring", "INVTYPE_FINGER", 4, 0, 300, stats(100, 0, 300, 0, 0))
+  equip(12, mk("Fixed", "INVTYPE_FINGER", 4, 0, 330, stats(900, 100, 100, 100, 100)))
+  equip(11, rH); bag(rM)
+  local function first(prof) Sim:Invalidate(); local r = Sim:BestGear(1467, prof or "st"); return r.swaps[1] and r.swaps[1].to, r end
+  O:Save(1467, "st", "haste > crit > vers > mastery", "char", "int")
+  ok(first() == nil, "haste order keeps the haste ring")
+  O:Save(1467, "st", "mastery 450 > haste > crit > vers", "char", "int")
+  local to, res = first(); ok(to == rM, "below the target the mastery ring wins")
+  ok(res.targets[1].now == 200 and res.targets[1].final == 500 and res.targets[1].at == 450, "target progress: " .. res.targets[1].now .. " -> " .. res.targets[1].final)
+  equip(11, rM); clearBags(); bag(rH); ok(first() == nil, "and it stays after equipping (no flip)")
+  O:Save(1467, "st", "mastery 150 > haste > crit > vers", "char", "int")
+  ok(first() == rH, "target already covered elsewhere: haste ring wins")
+  ok(first("aoe") == rM or first("aoe") == nil, "dungeon order untouched")
+  -- proc stats never count toward a target
+  local w, tg = Sim:Weights(1467, "st"); ok(tg.mastery.at == 150 and w.haste == 0.6, "weights + targets")
+  -- vendoring: an item only the community or built-in weights like is not called junk
+  O:Save(1467, "st", "haste 3000 > int > crit > vers > mastery", "char", "int"); O:Save(1467, "aoe", "haste 3000 > int > crit > vers > mastery", "char", "int")
+  equip(11, rH); clearBags(); bag(rM); Sim:Invalidate()
+  local listed = false
+  for _, v in ipairs(Sim:VendorList()) do if v.link == rM then listed = true end end
+  ok(not listed, "typing an extreme order never makes good gear vendor trash")
+  -- a big item level gain still beats a target listed after the main stat
+  O:Save(1467, "st", "mastery 2000 > haste > crit > vers", "char", "int")
+  equip(11, mk("Small Mastery", "INVTYPE_FINGER", 4, 0, 270, stats(80, 0, 0, 200, 0)))
+  local bigRing = mk("Big Ring", "INVTYPE_FINGER", 4, 0, 320, stats(200, 250, 150, 0, 0)); clearBags(); bag(bigRing)
+  ok(first() == bigRing, "a target is a push, not a wall")
+  -- random pools: equipping the result leaves nothing to swap, whatever the order
+  local seed = 7
+  local function rnd(a, b) seed = (seed * 16807) % 2147483647; return a + seed % (b - a + 1) end
+  local LOCS = { { "INVTYPE_FINGER", 0 }, { "INVTYPE_FINGER", 0 }, { "INVTYPE_HEAD", 3 }, { "INVTYPE_WAIST", 3 }, { "INVTYPE_CLOAK", 1 }, { "INVTYPE_NECK", 0 } }
+  local worst = 0
+  for case = 1, 25 do
+    for p = 1, 17 do equipped[p] = nil end
+    clearBags()
+    O:Save(1467, "st", ({ "mastery 700 > int > haste = crit > vers", "mastery 600 > crit > haste = vers", "crit > haste 500 > mastery > haste > vers", "haste 400 = mastery 400 > crit > vers" })[case % 4 + 1], "char", "int")
+    for b = 0, 1 do for s = 1, 8 do
+      local L = LOCS[rnd(1, #LOCS)]
+      bags[b][s] = mk("R" .. case .. b .. s, L[1], 4, L[2], rnd(280, 300), stats(rnd(100, 160), rnd(0, 1) * rnd(50, 200), rnd(0, 1) * rnd(50, 200), rnd(0, 1) * rnd(50, 200), rnd(0, 1) * rnd(50, 200)))
+    end end
+    for round = 1, 2 do
+      Sim:Invalidate(); local r = Sim:BestGear(1467, "st")
+      if round == 1 then
+        for _, sw in ipairs(r.swaps) do
+          local old = equipped[sw.slot]; equipped[sw.slot] = sw.to
+          for b = 0, 1 do for s = 1, 8 do if bags[b][s] == sw.to then bags[b][s] = old end end end
+        end
+      else worst = math.max(worst, r.total); ok(#r.swaps == 0, "random case " .. case .. " settles in one go (" .. fmt2(r.total) .. ")") end
+    end
+  end
+  O:Reset(1467, "st"); O:Reset(1467, "aoe")
+  -- weapon DPS: only for Strength / Agility specs
+  local function wpn(name, loc, dps, il, st) local s = st or stats(100, 50, 50, 0, 0); s.ITEM_MOD_DAMAGE_PER_SECOND_SHORT = dps; s.ITEM_MOD_AGILITY_SHORT = s.ITEM_MOD_INTELLECT_SHORT; return mk(name, loc, 2, 15, il or 300, s) end
+  for p = 1, 17 do equipped[p] = nil end
+  clearBags(); equip(16, wpn("Slow Stick", "INVTYPE_2HWEAPON", 100)); local hot = wpn("Hot Stick", "INVTYPE_2HWEAPON", 150); bag(hot); Sim:Invalidate()
+  ok(math.abs(Sim:ItemDelta(hot, "st") or 0) < 1e-9, "caster: weapon DPS is worth nothing")
+  local prim = ns.SpecData[1467].primary; ns.SpecData[1467].primary = "agi"; Sim:Invalidate()
+  local gain = Sim:ItemDelta(hot, "st"); ok(gain and gain > 1, "agility spec: 50 more weapon DPS is an upgrade: " .. tostring(gain))
+  local r = Sim:BestGear(1467, "st"); ok(r.swaps[1] and r.swaps[1].why:find("+50 weapon dps", 1, true), "and Best gear says why: " .. tostring(r.swaps[1] and r.swaps[1].why))
+  -- off hand counts half: the faster-hitting weapon belongs in the main hand
+  local oldSpell = IsPlayerSpell; IsPlayerSpell = function(id) return id == 674 end
+  clearBags(); equip(16, wpn("Low MH", "INVTYPE_WEAPON", 60)); equip(17, wpn("High OH", "INVTYPE_WEAPON", 90)); Sim:Invalidate()
+  local better1 = wpn("Mid", "INVTYPE_WEAPON", 80); bag(better1); Sim:Invalidate()
+  r = Sim:BestGear(1467, "st"); ok(r.swaps[1] and r.swaps[1].to and r.total > 0, "dual wield: upgrades the weaker hand")
+  IsPlayerSpell = oldSpell; ns.SpecData[1467].primary = prim
+
+  -- UI: typing, saving, scope, builds
+  for p = 1, 17 do equipped[p] = keep[p] end
+  for k, v in pairs(br) do BASE_RATING[k] = v end
+  equip(1, eHead); clearBags(); bag(better); Sim:Invalidate(); GS.db.simProfile = "st"; UI.frame:Show(); UI:Refresh()
+  local b = UI.simBox
+  ok(not b.input._shown and b.edit.text._text == "Edit stats", "editor starts closed")
+  click(b.edit); ok(b.input._shown and b.save._shown, "editor opens")
+  local function typeIn(t) b.input:SetText(t); b.input._scripts.OnTextChanged(b.input, true) end
+  typeIn("mastery 1200 > int > haste = crit > vers = mastery"); ok(b.hint._text:find("Mastery to 1,200 > Int"), "live read-back")
+  UI:Refresh(); ok(b.input._text:find("1200"), "a refresh doesn't eat what you type")
+  typeIn("mastery > banana"); ok(b.hint._text:find("banana"), "live error")
+  click(b.save); ok(b.hint._text:find("banana") and not O:Saved(1467, "st"), "bad text isn't saved")
+  typeIn("mastery 1200 > int > haste = crit > vers = mastery"); click(b.save)
+  ok(O:Saved(1467, "st") and b.status._text:find("this character"), "saved for this character")
+  local t = {}
+  for i = 1, UI.pools.text.n do t[#t + 1] = UI.pools.text.items[i]._text end
+  ok(table.concat(t, "\n"):find("Mastery target:"), "target progress line")
+  click(b.scope); click(b.save); local _, sc = O:Saved(1467, "st"); ok(sc == "shared" and b.status._text:find("all your characters"), "saved for all characters")
+  click(b.reset); ok(not O:Saved(1467, "st"), "reset")
+  click(b.edit); ok(not b.input._shown, "editor closes")
+  click(b.track); ok(O:IsTracked(1467, "st") and b.main.text._text == "Main build" and b.chips[1]._shown, "build ticked, shown as a chip and main")
+  UI:ShowBuild(1468, "aoe"); click(b.track); ok(#O:Tracked() == 2 and GS.db.simSpec == 1468, "second build")
+  local ps, pp = Sim:PlanBuild(); ok(ps == 1467 and pp == "st", "the plan follows the main build, not the one on screen")
+  local tl = tip(better); ok(tl[2] and tl[2][1]:find("Devastation raid: %+") and tl[3][1]:find("Preservation dungeons: "), "tooltip has a line per build")
+  click(b.chips[1]); ok(GS.db.simSpec == nil and GS.db.simProfile == "st", "chip switches builds")
+  click(b.track); UI:ShowBuild(1468, "aoe"); click(b.track); ok(#O:Tracked() == 0 and Sim:PlanBuild() == 1467, "unticked")
+  UI:ShowBuild(1467, "st"); GS.db.simProfile = "auto"
+  printed = {}
+  SlashCmdList.GEARSCOUT("stats all Mastery 1200 > haste = crit > vers"); ok(printed[1]:find("Mastery to 1,200"), "/gsc stats all")
+  SlashCmdList.GEARSCOUT("stats banana"); ok(printed[2]:find("banana"), "/gsc stats error")
+  SlashCmdList.GEARSCOUT("stats reset"); ok(printed[3]:find("removed"), "/gsc stats reset")
+end
 
 print = nil
 rawprint("all passed (" .. npass .. ")\n")

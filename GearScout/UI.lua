@@ -960,7 +960,7 @@ local GEAR_SECTIONS = {
 local QUALITY_HEX = { [0] = "9d9d9d", [1] = "ffffff", [2] = "1eff00", [3] = "0070dd", [4] = "a335ee", [5] = "ff8000",
   [6] = "e6cc80", [7] = "00ccff", [8] = "00ccff" }
 local PROFILE_CYCLE = { "auto", "st", "aoe" }
-local PROFILE_NAME = { auto = "Auto", st = "Single target", aoe = "Multi-target" }
+local PROFILE_NAME = { auto = "Auto", st = "Raid", aoe = "Dungeons" }
 
 local function ItemText(name, quality, maxLen)
   name = tostring(name or "?")
@@ -1002,6 +1002,198 @@ function UI:CycleSimProfile()
   self:Refresh()
 end
 
+-- "My builds", hero talent and stat priority controls inside the Best gear box
+local BOX_TIP = {
+  hero = { "Hero talent", "Picks which community order to use. Automatic follows the hero talent you have active, and remembers the last one you used in raids and in dungeons. Click to choose one yourself." },
+  track = { "My builds", "Tick every spec and content you gear for. Item tooltips then show a line for each, and you can switch between them here." },
+  main = { "Main build", "The weekly plan, crest advice and gear tasks follow your main build. Without one they follow the spec you're playing." },
+  scope = { "Who uses this order", "This character: only this character, for this spec and content.\nAll characters: every character with this spec, unless it has its own order." },
+  edit = { "Stat priority", "Type your own order or weights for this spec and content." },
+  reset = { "Reset", "Removes this character's order first, then the one for all characters. After that the community order is used." },
+}
+local function BoxTip(b, key)
+  b:HookScript("OnEnter", function(btn)
+    GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
+    GameTooltip:AddLine(BOX_TIP[key][1], 1, 1, 1)
+    GameTooltip:AddLine(BOX_TIP[key][2], 0.8, 0.8, 0.8, true)
+    GameTooltip:Show()
+  end)
+  b:HookScript("OnLeave", GameTooltip_Hide)
+end
+
+function UI:BuildShown()
+  local id = self:SimSpecID()
+  return id, ns.Sim:Profile(), ns.Sim:PrimKey(id)
+end
+
+function UI:ShowBuild(specID, prof)
+  if not GS.db then return end
+  GS.db.simSpec = (specID ~= ns.Sim:CurrentSpecID()) and specID or nil
+  GS.db.simProfile = prof
+  ns.Sim:Invalidate()
+  self.statDraft = nil
+  self:Refresh()
+end
+
+function UI:SaveOrder(text)
+  local id, prof, prim = self:BuildShown()
+  if (text or ""):match("^%s*$") then
+    self.statError = nil
+    ns.Orders:Reset(id, prof)
+  else
+    local P, err = ns.Orders:Save(id, prof, text, self.statScope or "char", prim)
+    self.statError = not P and err or nil
+    if not P then self:Refresh() return end
+  end
+  self.statDraft = nil
+  self:Refresh()
+end
+
+function UI:CreateStatBox(b)
+  local O = ns.Orders
+  local function Btn(key, w, fn, kind)
+    local x = S.Button(b, "", kind or "ghost", fn)
+    x.autoPad = nil
+    x:SetSize(w, 30)
+    BoxTip(x, key)
+    b[key] = x
+    return x
+  end
+  Btn("hero", 254, function() local id, p = UI:BuildShown(); O:CycleHero(id, p); UI:Refresh() end)
+  b.track = S.Checkbox(b, "In My builds", function(c)
+    local id, p = UI:BuildShown()
+    O:Track(id, p, c:GetChecked())
+    UI:Refresh()
+  end, 124)
+  BoxTip(b.track, "track")
+  Btn("main", 128, function() local id, p = UI:BuildShown(); O:SetMain(id, p); UI:Refresh() end)
+  b.status = S.Label(b, "r12", C.sub)
+  b.status:SetWidth(CW - 120)
+  b.status:SetWordWrap(true)
+  if b.status.SetJustifyV then b.status:SetJustifyV("TOP") end
+  Btn("edit", 108, function()
+    GS.db.statEdit = not GS.db.statEdit
+    UI.statDraft, UI.statError = nil, nil
+    UI:Refresh()
+  end)
+  b.input = S.EditBox(b, CW, function(_, text) UI:SaveOrder(text) end, function(_, text)
+    UI.statDraft, UI.statError = text, nil
+    UI:PaintStatHint()
+  end)
+  b.hint = S.Label(b, "r12", C.muted)
+  b.hint:SetWidth(CW)
+  b.hint:SetWordWrap(true)
+  Btn("scope", 190, function() UI.statScope = (UI.statScope == "shared") and "char" or "shared"; UI:Refresh() end)
+  Btn("save", 100, function() b.input:ClearFocus(); UI:SaveOrder(b.input:GetText()) end, "primary")
+  b.save:SetText("Save")
+  Btn("reset", 100, function()
+    local id, p = UI:BuildShown()
+    O:Reset(id, p)
+    UI.statDraft, UI.statError = nil, nil
+    b.input:ClearFocus()
+    UI:Refresh()
+  end)
+  b.reset:SetText("Reset")
+  b.chips = {}
+end
+BOX_TIP.save = { "Save", "Saves this order for the spec and content shown above." }
+
+-- While typing: what GearScout understands, or what it can't read.
+function UI:PaintStatHint()
+  local b = self.simBox
+  if not b or not b.hint then return end
+  local _, _, prim = self:BuildShown()
+  local text = self.statDraft
+  if self.statError then
+    b.hint:SetText("|cffff8f6b" .. self.statError .. "|r")
+  elseif text and not text:match("^%s*$") then
+    local P, err = ns.Orders:Parse(text, prim)
+    if P then
+      b.hint:SetText("|cff9fe39f" .. P.text .. "|r" .. (#P.notes > 0 and ("\n" .. table.concat(P.notes, ". ") .. ".") or ""))
+    else
+      b.hint:SetText("|cffff8f6b" .. err .. "|r")
+    end
+  else
+    b.hint:SetText("Order: mastery > haste = crit > vers     Target: mastery 1200 > int > haste = crit > vers = mastery\nExact weights: mastery 0.6, haste 0.52, crit 0.5, vers 0.4")
+  end
+end
+
+-- Fills and positions the box. Returns its height.
+function UI:LayoutStatBox(box)
+  local O, Sim, db = ns.Orders, ns.Sim, GS.db
+  local specID, prof, prim = self:BuildShown()
+  local y = 0
+  local function At(w, x, dy) w:ClearAllPoints(); w:SetPoint("TOPLEFT", box, "TOPLEFT", x, -(y + (dy or 0))); w:Show() end
+
+  -- chips for the builds you ticked
+  local list = {}
+  for _, t in ipairs(O:Tracked()) do if Sim:PrimKey(t.specID) then list[#list + 1] = t end end
+  for i, t in ipairs(list) do
+    local c = box.chips[i]
+    if not c then
+      c = S.Button(box, "", "ghost", function(btn) UI:ShowBuild(btn.build.specID, btn.build.prof) end)
+      c.autoPad = nil
+      c:SetSize(258, 26)
+      box.chips[i] = c
+    end
+    c.build = t
+    c:SetText((t.main and "|cffffd76aMain:|r " or "") .. Sim:SpecName(t.specID) .. ", " .. Sim:ProfileLabel(t.prof))
+    c:SetSelected(t.specID == specID and t.prof == prof)
+    At(c, ((i - 1) % 2) * 264)
+    if i % 2 == 0 or i == #list then y = y + 32 end
+  end
+  for i = #list + 1, #box.chips do box.chips[i]:Hide() end
+  if #list > 0 then y = y + 4 end
+
+  At(box.spec, 0); At(box.prof, 262)
+  y = y + 38
+  local id, how = O:HeroFor(specID, prof)
+  local label = O:HeroName(id) or "not seen yet"
+  if how == "chosen" then label = label .. " (chosen)"
+  elseif id then label = label .. " (auto)" end
+  box.hero:SetText("Hero: " .. label)
+  At(box.hero, 0)
+  box.track:SetChecked(O:IsTracked(specID, prof))
+  At(box.track, 266, 3)
+  local isMain = O:Main() == O.Key(specID, prof)
+  box.main:SetText(isMain and "Main build" or "Make main")
+  box.main:SetSelected(isMain)
+  At(box.main, 394)
+  y = y + 40
+
+  local text, src = O:Status(specID, prof, prim)
+  box.status:SetText("|cffe8e4da" .. text .. "|r\n|cff8d8a82" .. src .. "|r")
+  At(box.status, 0)
+  box.edit:SetText(db.statEdit and "Close" or "Edit stats")
+  At(box.edit, CW - 108)
+  y = y + max(36, (box.status:GetStringHeight() or 28) + 6)
+
+  local parts = { box.input, box.hint, box.scope, box.save, box.reset }
+  if db.statEdit then
+    local saved, savedScope = O:Saved(specID, prof)
+    local key = O.Key(specID, prof)
+    if self.statFor ~= key then self.statFor, self.statDraft, self.statError, self.statScope = key, nil, nil, savedScope or "char" end
+    if self.statDraft == nil then box.input:SetText(saved or "") end
+    At(box.input, 0)
+    y = y + 36
+    self:PaintStatHint()
+    At(box.hint, 0)
+    y = y + 36
+    box.scope:SetText(self.statScope == "shared" and "For: all my characters" or "For: this character")
+    At(box.scope, 0); At(box.save, 198); At(box.reset, 306)
+    y = y + 42
+  else
+    self.statFor = nil
+    for _, w in ipairs(parts) do w:Hide() end
+  end
+  At(box.check, 0, 3)
+  box.equip:ClearAllPoints()
+  box.equip:SetPoint("TOPRIGHT", box, "TOPRIGHT", 0, -y)
+  y = y + 34
+  box:SetHeight(y)
+  return y
+end
+
 function UI:CreateSimBox()
   local b = CreateFrame("Frame", nil, self.child)
   b:SetSize(CW, 72)
@@ -1023,7 +1215,7 @@ function UI:CreateSimBox()
   b.prof:HookScript("OnEnter", function(btn)
     GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
     GameTooltip:AddLine("Content type", 1, 1, 1)
-    GameTooltip:AddLine("Auto picks single target when today's plan is mostly raid bosses and Prey hunts, otherwise multi-target.", 0.8, 0.8, 0.8, true)
+    GameTooltip:AddLine("Auto picks Raid (single target) when today's plan is mostly raid bosses and Prey hunts, otherwise Dungeons (multi-target).", 0.8, 0.8, 0.8, true)
     GameTooltip:Show()
   end)
   b.prof:HookScript("OnLeave", GameTooltip_Hide)
@@ -1044,6 +1236,7 @@ function UI:CreateSimBox()
     GameTooltip:Show()
   end)
   b.equip:HookScript("OnLeave", GameTooltip_Hide)
+  if ns.Orders then self:CreateStatBox(b) end
   b:Hide()
   self.simBox = b
 end
@@ -1065,7 +1258,7 @@ function UI:LayoutBestGear()
   local box = self.simBox
   self:Heading("Best gear")
   box:Show()
-  self:Place(box, 72, 6)
+  self:Place(box, ns.Orders and self:LayoutStatBox(box) or 72, 6)
 
   local specID, curID = self:SimSpecID()
   local profile = Sim:Profile()
@@ -1140,8 +1333,17 @@ function UI:LayoutBestGear()
       end
     end
   end
+  for _, t in ipairs(res.targets or {}) do
+    local met = t.final >= t.at
+    self:Text(fmt("%s target: %s now, %s with this gear, of %s%s", ns.Orders.LABEL[t.stat], ns.Orders.Comma(t.now),
+      ns.Orders.Comma(t.final), ns.Orders.Comma(t.at), met and " (reached)" or ""), "r12", met and C.green or C.sub, 16, 2)
+  end
   local tl = fmt("Total: %+.1f%% damage (estimate, %s)", res.total or 0, Sim:ProfileLabel(profile))
   self:Text(tl, "s13", (res.total or 0) > 0.05 and C.green or C.muted, 18, 4)
+  local ps, pp = Sim:PlanBuild()
+  if ps ~= specID or pp ~= profile then
+    self:Note("The weekly plan and crest advice below follow " .. Sim:SpecName(ps) .. ", " .. Sim:ProfileLabel(pp) .. ".")
+  end
   self:Note("An estimate from stat weights, not a full sim. ~ marks values that include estimated special effects (hover for assumptions); effects that can't be read are marked check yourself.")
   self.y = self.y + 6
 end
@@ -1585,6 +1787,24 @@ SlashCmdList.GEARSCOUT = function(msg)
   elseif cmd == "weights" then
     if ns.Sim then ns.Sim:PrintWeights() else print("|cffffd100GearScout:|r the gear sim isn't loaded") end
     return
+  elseif cmd == "stats" then
+    local function say(t) print("|cffffd100GearScout:|r " .. t) end
+    if not (ns.Sim and ns.Orders and ns.Sim:Ready()) then say("your spec hasn't loaded yet") return end
+    local id, prof, prim = UI:BuildShown()
+    local where = ns.Sim:SpecName(id) .. ", " .. ns.Sim:ProfileLabel(prof)
+    local scope, text = "char", arg
+    if arg == "all" or arg:sub(1, 4) == "all " then scope, text = "shared", arg:sub(5) end
+    if text == "reset" then
+      local what = ns.Orders:Reset(id, prof)
+      say(what and ("removed your order for " .. where .. (what == "shared" and " (all characters)" or " (this character)"))
+        or ("no saved order for " .. where))
+    elseif text ~= "" then
+      local P, err = ns.Orders:Save(id, prof, text, scope, prim)
+      if not P then say(err) return end
+    end
+    local t, src = ns.Orders:Status(id, prof, prim)
+    say(where .. ": " .. t .. ". " .. src)
+    UI.statDraft, UI.statError = nil, nil
   elseif cmd == "slack" then
     db.ilvlSlack = tonumber(arg)
     print("|cffffd100GearScout:|r ilvl slack " .. (db.ilvlSlack or "default"))
@@ -1610,6 +1830,8 @@ SlashCmdList.GEARSCOUT = function(msg)
     print("  /gsc minimap — toggle the minimap button")
     print("  /gsc solo — toggle solo-only   /gsc time <minutes> — today's budget")
     print("  /gsc sim — best gear from your bags (stat estimate)   /gsc weights — stat weights for your spec")
+    print("  /gsc stats — the stat order in use   /gsc stats <order> — set yours, e.g. mastery 1200 > haste = crit > vers")
+    print("  /gsc stats all <order> — for every character with this spec   /gsc stats reset")
     print("  /gsc effects [item link] — what the estimator reads from your trinkets and weapons")
     print("  /gsc compare — Best gear's final set vs the best alternative that differs in one or two slots")
     print("  /gsc slack <n> — suggest content n ilvls below its usual level   /gsc resetweek — clear progress/skips")

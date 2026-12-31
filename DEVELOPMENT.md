@@ -32,7 +32,9 @@ On top of that it adds:
 |---|---|
 | Data.lua, EventsData.lua, CrestData.lua | Season data: activities, ilvls, weekly events, crest tracks, trade-up rules |
 | HelpData.lua | New-player text: per-task help (by id/prefix), topics, guide sections |
-| SpecData1/2/3.lua | Stat weights for all 40 specs, single and multi target, with DR |
+| SpecData1/2/3.lua | Built-in stat weights, main stats and set values for all 40 specs. Weights are the fallback when StatData has no order |
+| StatData.lua | Community stat orders per spec, hero talent and content (`st` = raid, `aoe` = dungeons), with sources and dates. **The weekly update edits only this file** (plus version and README) |
+| StatOrders.lua | `ns.Orders`: reads typed orders, targets and weights; saves them per character or shared (`db.statOrders`); hero talent detection; My builds and main build (`db.myBuilds`) |
 | EffectData.lua | Researched trinket/weapon effects; 31 of 33 proc rates are from Wowhead (`/cn/` mirror shows "每分钟触发 N 次"); `dpsBaseline` table |
 | Core.lua | Task model, `BuildTasks`, greedy `Plan`, per-character progress, skip kinds (now/week/never), `WhyText`, `VaultGrid`, `TaskTab` |
 | Crests.lua | Crest upgrade rows: ranked by sim % per crest; skips slots Best gear replaces. `MistEarned`/`RankCost` = Warband half price; free ranks come from `C_ItemUpgrade.GetHighWatermarkForItem`; trade-ups need the achievement on that character |
@@ -62,6 +64,9 @@ SavedVariables: `GearScoutDB`. Progress, skips and probe data are stored per cha
 - **Worn items can lock a slot.** A worn item with an effect we can't value blocks replacements. Always say which worn item is the reason, and never call an Equip: line an effect if it only works in PvP.
 - **Never guess IDs.** Achievement IDs in a series aren't consecutive (Champion of the Mist is 62412, 62413 is a story achievement, Hero is 62414). Look each one up, or match by name in game.
 - **No-value returns.** `tostring(f())` errors when `f` returns nothing. Write `tostring((f()))`.
+- **Stat weights.** `Sim:Weights` picks: own order (this character, then shared), community order for the hero talent, spec default, SpecData. Secondaries use the ladder 0.60 / 0.52 / 0.45 / 0.38 with main stat 1.0; a target is worth 1.1 if listed above the main stat, 0.85 if listed first after it. Sam suggested 0.9 / 0.8; the one simmed set we have puts the best secondary near 0.67, and higher values would refuse good item level upgrades.
+- **Targets** count character-sheet rating only, never averaged trinket procs (`FXK` fields in Sim.lua).
+- **Plan vs. screen.** `Sim:PlanBuild()` (main build) drives crests and tasks; the Best gear box shows whichever build is picked. New planner code should use `PlanBuild`, not `CurrentSpecID` + `Profile`.
 - **Lua 5.1.** WoW runs Lua 5.1. Don't use `goto`, integer division `//`, or `utf8` in the addon.
 
 ## Release workflow
@@ -72,6 +77,14 @@ SavedVariables: `GearScoutDB`. Progress, skips and probe data are stored per cha
    `git -c user.name="Sixths" -c user.email="1sixths@users.noreply.github.com" commit -m "vX.Y.Z: ..."`
 5. Sam updates with Sixths Scout Helper (option 3, or Enter for both addons). If files were added or removed from the TOC, he needs a full game restart, not `/reload`. Say so in the report.
 6. Tell Sam what to test in game, and read his testing log when it helps (see **Reading Sam's logs**).
+
+## Weekly stat update
+A scheduled task ("GearScout weekly stat orders") re-checks the guides and edits `StatData.lua`.
+- Change an order only when two sources agree on the new one, or when the source the entry is based on has itself changed. Otherwise leave it and note the difference.
+- Hero-specific orders only where a source gives them. Rating targets only where a source states a rating for the current patch; percent caps go in `note`.
+- `tests/statdata_test.lua` checks every entry. Nothing is pushed unless all tests pass and only StatData.lua, the TOC version and README.md changed.
+- The version has to go up, or the Helper won't offer the update. If no order changed, nothing is pushed.
+- Archon isn't used yet: whether it allows automated reading hasn't been checked.
 
 ## Reading Sam's logs
 Sixths Scout Helper uploads the saved file (`GearScout.lua`) to the Cloudflare D1 database `scout-logs`, shared with RouteScout. The [scout-helper README](https://github.com/1sixths/scout-helper#reading-a-log-for-claude-through-the-cloudflare-connector) has the database ID, tables and the code to find and unpack a log.
@@ -86,7 +99,8 @@ Sixths Scout Helper uploads the saved file (`GearScout.lua`) to the Cloudflare D
 - Useful commands: `/gsc sim`, `/gsc compare`, `/gsc effects [item]`, `/gsc weights`, `/gsc learned`, `/gsc weekly`, `/gsc slack <n>`, `/gsc resetweek`.
 
 ## Status
-- **v0.6.11** (2026-12-26). Offline tests pass; **nothing since v0.6.3 is confirmed in game**. Sam's Coffer Key rule: `KeysWorthIt`/`KeyTier` (`D.keys.minTier` = 8) gate every key suggestion, `NO_KEY` and `DelveWhy` are the steps on lower tiers, `ClearedDelve` lets a tier finished this week count, `AddWeeklyDelve` gives a Delve weekly a task when nothing else does.
+- **v0.6.12** (2026-12-30). Offline tests pass; **nothing since v0.6.3 is confirmed in game**. Own stat orders and targets, community orders per hero talent (`StatData.lua`), My builds, weapon DPS (`WEAPON_AP`), weekly update task.
+- v0.6.11: Sam's Coffer Key rule: `KeysWorthIt`/`KeyTier` (`D.keys.minTier` = 8) gate every key suggestion, `NO_KEY` and `DelveWhy` are the steps on lower tiers, `ClearedDelve` lets a tier finished this week count, `AddWeeklyDelve` gives a Delve weekly a task when nothing else does.
 - v0.6.10 fixes Best gear saying "Nothing you carry beats what you wear" while Sam's Feral druid wore a 263 Intellect PvP staff and carried a 285 Agility spear (reproduced in tests). `MarkLocks`/`Locks` decide when a worn item keeps its slot.
 - v0.6.9 adds weekly quests (`Data.weeklies`, `WeeklyState`, `ApplyWeeklies`) and the single hardest-first Prey task (`BestPrey`).
 - v0.6.8 fixes two things Sam hit on his druid in v0.6.7: the active world quest vanished when he reached Voidstorm (quests were searched from the player's own continent; likely cause, not confirmed by a log), and a non-Season 2 set piece counted as tier (1/4).
@@ -97,7 +111,10 @@ Sixths Scout Helper uploads the saved file (`GearScout.lua`) to the Cloudflare D
 
 ## Next up
 Each of these needs Sam's OK first.
-1. **Confirm v0.6.4 to v0.6.11 in game.** Read Sam's log first: the `season` line shows what the game reported.
+1. **Confirm v0.6.4 to v0.6.12 in game.** Read Sam's log first: the `season` line shows what the game reported.
+   - Stat box: layout and typing in the real client, the hero talent shown is right, and it changes when you swap hero talents.
+   - Weapon DPS: `/gsc sim` on an Agility or Strength character shows "weapon dps" in the reasons and sensible percentages. The `ITEM_MOD_DAMAGE_PER_SECOND_SHORT` key is untested in game.
+   - Tooltips show one line per ticked build; an off-spec build on a class with two main stats (druid, paladin, shaman, monk) may misread items that switch main stat.
    - Delves on a character under item level 283: no key task, "Save your Coffer Keys" note, vault Delves say non-bountiful, and the tracker shows DON'T USE YOUR KEY.
    - Equip all should settle in one click, with no trinket flip.
    - Tracker menu, collapse toggles and the help popups.
