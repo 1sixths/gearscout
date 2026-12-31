@@ -1,4 +1,4 @@
-# GearScout by Sixths (v0.6.12) — weekly ilvl planner for WoW Midnight
+# GearScout by Sixths (v0.6.13) — weekly ilvl planner for WoW Midnight
 
 Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Manual: copy the `GearScout` folder into `World of Warcraft/_retail_/Interface/AddOns/`, then type `/gsc`.
 
@@ -10,6 +10,14 @@ Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Ma
 - Sorts: Recommended (vault goals first, then best per hour), Time, Biggest upgrade, Upgrade/hour.
 - "Minutes I have today" + **Plan it** stars (★) the best set of tasks that fits your time.
 - Bountiful Delves (Tier 8) fold in getting a Coffer Key first when you don't have one, using the fastest shard source. Below Tier 8 it tells you to save your keys.
+
+## New in v0.6.13
+- **New Stats page** (Gear & crests > Stats), with dropdowns instead of a text box.
+  - Tick dungeon and raid for each spec you gear for, and pick a hero talent for each. It's marked Recommended when the guides suggest it. "Automatic" follows the one you last used.
+  - Set your own order as a table: rank, stat, and an optional cap or exact weight. The same rank means equal; skipping a number means a bigger drop. It shows what each row is worth and how GearScout reads the whole order.
+  - Untick "Use my own order" to go back to the community order without losing yours.
+- Orders are saved for this character or for all characters of this class.
+- Typed orders understand `>>` for a bigger drop, and a weight on one stat (`haste 0.7 > crit > vers`).
 
 ## New in v0.6.12
 - **Set your own stat order.** Gear & crests > Edit stats. Type an order (`mastery > haste = crit > vers`), a target (`mastery 1200 > int > haste = crit > vers = mastery`) or exact weights (`mastery 0.6, haste 0.52, crit 0.5, vers 0.4`). Save it for this character or for all your characters with that spec. `/gsc stats` does the same from chat.

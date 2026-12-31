@@ -614,6 +614,7 @@ function UI:Create()
   f:SetScript("OnShow", function() UI:Refresh() end)
   f:SetScript("OnHide", function()
     UI:CloseSettings()
+    S.CloseMenu()
     if UI.customBox then UI.customBox:ClearFocus() end
   end)
 end
@@ -1002,25 +1003,7 @@ function UI:CycleSimProfile()
   self:Refresh()
 end
 
--- "My builds", hero talent and stat priority controls inside the Best gear box
-local BOX_TIP = {
-  hero = { "Hero talent", "Picks which community order to use. Automatic follows the hero talent you have active, and remembers the last one you used in raids and in dungeons. Click to choose one yourself." },
-  track = { "My builds", "Tick every spec and content you gear for. Item tooltips then show a line for each, and you can switch between them here." },
-  main = { "Main build", "The weekly plan, crest advice and gear tasks follow your main build. Without one they follow the spec you're playing." },
-  scope = { "Who uses this order", "This character: only this character, for this spec and content.\nAll characters: every character with this spec, unless it has its own order." },
-  edit = { "Stat priority", "Type your own order or weights for this spec and content." },
-  reset = { "Reset", "Removes this character's order first, then the one for all characters. After that the community order is used." },
-}
-local function BoxTip(b, key)
-  b:HookScript("OnEnter", function(btn)
-    GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
-    GameTooltip:AddLine(BOX_TIP[key][1], 1, 1, 1)
-    GameTooltip:AddLine(BOX_TIP[key][2], 0.8, 0.8, 0.8, true)
-    GameTooltip:Show()
-  end)
-  b:HookScript("OnLeave", GameTooltip_Hide)
-end
-
+-- What the Best gear box is showing: spec, content, main stat.
 function UI:BuildShown()
   local id = self:SimSpecID()
   return id, ns.Sim:Profile(), ns.Sim:PrimKey(id)
@@ -1031,167 +1014,427 @@ function UI:ShowBuild(specID, prof)
   GS.db.simSpec = (specID ~= ns.Sim:CurrentSpecID()) and specID or nil
   GS.db.simProfile = prof
   ns.Sim:Invalidate()
-  self.statDraft = nil
   self:Refresh()
 end
 
-function UI:SaveOrder(text)
-  local id, prof, prim = self:BuildShown()
-  if (text or ""):match("^%s*$") then
-    self.statError = nil
-    ns.Orders:Reset(id, prof)
-  else
-    local P, err = ns.Orders:Save(id, prof, text, self.statScope or "char", prim)
-    self.statError = not P and err or nil
-    if not P then self:Refresh() return end
-  end
-  self.statDraft = nil
-  self:Refresh()
-end
-
-function UI:CreateStatBox(b)
-  local O = ns.Orders
-  local function Btn(key, w, fn, kind)
-    local x = S.Button(b, "", kind or "ghost", fn)
-    x.autoPad = nil
-    x:SetSize(w, 30)
-    BoxTip(x, key)
-    b[key] = x
-    return x
-  end
-  Btn("hero", 254, function() local id, p = UI:BuildShown(); O:CycleHero(id, p); UI:Refresh() end)
-  b.track = S.Checkbox(b, "In My builds", function(c)
-    local id, p = UI:BuildShown()
-    O:Track(id, p, c:GetChecked())
-    UI:Refresh()
-  end, 124)
-  BoxTip(b.track, "track")
-  Btn("main", 128, function() local id, p = UI:BuildShown(); O:SetMain(id, p); UI:Refresh() end)
-  b.status = S.Label(b, "r12", C.sub)
-  b.status:SetWidth(CW - 120)
-  b.status:SetWordWrap(true)
-  if b.status.SetJustifyV then b.status:SetJustifyV("TOP") end
-  Btn("edit", 108, function()
-    GS.db.statEdit = not GS.db.statEdit
-    UI.statDraft, UI.statError = nil, nil
-    UI:Refresh()
-  end)
-  b.input = S.EditBox(b, CW, function(_, text) UI:SaveOrder(text) end, function(_, text)
-    UI.statDraft, UI.statError = text, nil
-    UI:PaintStatHint()
-  end)
-  b.hint = S.Label(b, "r12", C.muted)
-  b.hint:SetWidth(CW)
-  b.hint:SetWordWrap(true)
-  Btn("scope", 190, function() UI.statScope = (UI.statScope == "shared") and "char" or "shared"; UI:Refresh() end)
-  Btn("save", 100, function() b.input:ClearFocus(); UI:SaveOrder(b.input:GetText()) end, "primary")
-  b.save:SetText("Save")
-  Btn("reset", 100, function()
-    local id, p = UI:BuildShown()
-    O:Reset(id, p)
-    UI.statDraft, UI.statError = nil, nil
-    b.input:ClearFocus()
-    UI:Refresh()
-  end)
-  b.reset:SetText("Reset")
-  b.chips = {}
-end
-BOX_TIP.save = { "Save", "Saves this order for the spec and content shown above." }
-
--- While typing: what GearScout understands, or what it can't read.
-function UI:PaintStatHint()
-  local b = self.simBox
-  if not b or not b.hint then return end
-  local _, _, prim = self:BuildShown()
-  local text = self.statDraft
-  if self.statError then
-    b.hint:SetText("|cffff8f6b" .. self.statError .. "|r")
-  elseif text and not text:match("^%s*$") then
-    local P, err = ns.Orders:Parse(text, prim)
-    if P then
-      b.hint:SetText("|cff9fe39f" .. P.text .. "|r" .. (#P.notes > 0 and ("\n" .. table.concat(P.notes, ". ") .. ".") or ""))
-    else
-      b.hint:SetText("|cffff8f6b" .. err .. "|r")
-    end
-  else
-    b.hint:SetText("Order: mastery > haste = crit > vers     Target: mastery 1200 > int > haste = crit > vers = mastery\nExact weights: mastery 0.6, haste 0.52, crit 0.5, vers 0.4")
-  end
-end
-
--- Fills and positions the box. Returns its height.
-function UI:LayoutStatBox(box)
-  local O, Sim, db = ns.Orders, ns.Sim, GS.db
+-- Build chips, the order in use and the Stats button, above Best gear. Returns the box height.
+function UI:LayoutBuildBox(box)
+  local O, Sim = ns.Orders, ns.Sim
   local specID, prof, prim = self:BuildShown()
   local y = 0
   local function At(w, x, dy) w:ClearAllPoints(); w:SetPoint("TOPLEFT", box, "TOPLEFT", x, -(y + (dy or 0))); w:Show() end
-
-  -- chips for the builds you ticked
+  if not box.chips then
+    box.chips = {}
+    box.status = S.Label(box, "r12", C.sub)
+    box.status:SetWidth(CW - 120)
+    box.status:SetWordWrap(true)
+    box.stats = S.Button(box, "Stats", "primary", function() UI:OpenStats() end)
+    box.stats.autoPad = nil
+    box.stats:SetSize(100, 30)
+  end
   local list = {}
   for _, t in ipairs(O:Tracked()) do if Sim:PrimKey(t.specID) then list[#list + 1] = t end end
   for i, t in ipairs(list) do
     local c = box.chips[i]
     if not c then
-      c = S.Button(box, "", "ghost", function(btn) UI:ShowBuild(btn.build.specID, btn.build.prof) end)
+      c = S.Button(box, "", "chip", function(btn) UI:ShowBuild(btn.build.specID, btn.build.prof) end)
       c.autoPad = nil
       c:SetSize(258, 26)
       box.chips[i] = c
     end
     c.build = t
-    c:SetText((t.main and "|cffffd76aMain:|r " or "") .. Sim:SpecName(t.specID) .. ", " .. Sim:ProfileLabel(t.prof))
+    c:SetText((t.main and "|cffffd76aMain:|r " or "") .. Sim:SpecName(t.specID) .. " - " .. Sim:ProfileLabel(t.prof))
     c:SetSelected(t.specID == specID and t.prof == prof)
     At(c, ((i - 1) % 2) * 264)
     if i % 2 == 0 or i == #list then y = y + 32 end
   end
   for i = #list + 1, #box.chips do box.chips[i]:Hide() end
   if #list > 0 then y = y + 4 end
-
   At(box.spec, 0); At(box.prof, 262)
   y = y + 38
-  local id, how = O:HeroFor(specID, prof)
-  local label = O:HeroName(id) or "not seen yet"
-  if how == "chosen" then label = label .. " (chosen)"
-  elseif id then label = label .. " (auto)" end
-  box.hero:SetText("Hero: " .. label)
-  At(box.hero, 0)
-  box.track:SetChecked(O:IsTracked(specID, prof))
-  At(box.track, 266, 3)
-  local isMain = O:Main() == O.Key(specID, prof)
-  box.main:SetText(isMain and "Main build" or "Make main")
-  box.main:SetSelected(isMain)
-  At(box.main, 394)
-  y = y + 40
-
   local text, src = O:Status(specID, prof, prim)
   box.status:SetText("|cffe8e4da" .. text .. "|r\n|cff8d8a82" .. src .. "|r")
   At(box.status, 0)
-  box.edit:SetText(db.statEdit and "Close" or "Edit stats")
-  At(box.edit, CW - 108)
+  At(box.stats, CW - 100)
   y = y + max(36, (box.status:GetStringHeight() or 28) + 6)
-
-  local parts = { box.input, box.hint, box.scope, box.save, box.reset }
-  if db.statEdit then
-    local saved, savedScope = O:Saved(specID, prof)
-    local key = O.Key(specID, prof)
-    if self.statFor ~= key then self.statFor, self.statDraft, self.statError, self.statScope = key, nil, nil, savedScope or "char" end
-    if self.statDraft == nil then box.input:SetText(saved or "") end
-    At(box.input, 0)
-    y = y + 36
-    self:PaintStatHint()
-    At(box.hint, 0)
-    y = y + 36
-    box.scope:SetText(self.statScope == "shared" and "For: all my characters" or "For: this character")
-    At(box.scope, 0); At(box.save, 198); At(box.reset, 306)
-    y = y + 42
-  else
-    self.statFor = nil
-    for _, w in ipairs(parts) do w:Hide() end
-  end
   At(box.check, 0, 3)
   box.equip:ClearAllPoints()
   box.equip:SetPoint("TOPRIGHT", box, "TOPRIGHT", 0, -y)
   y = y + 34
   box:SetHeight(y)
   return y
+end
+
+---------------------------------------------------------------------------
+-- Stats window (Gear & crests > Stats): what you gear for, hero talents, your own stat orders
+---------------------------------------------------------------------------
+local PROFS = { { "aoe", "Dungeon" }, { "st", "Raid" } }
+local MODES = { { "none", "None" }, { "cap", "Cap" }, { "weight", "Weight" } }
+local MODE_TEXT = { none = "None", cap = "Cap", weight = "Weight" }
+local SCOPE_TEXT = { char = "This character", shared = "All characters of this class" }
+local ST_X = { rank = 0, stat = 62, mode = 186, amt = 304, worth = 388, del = 470 } -- columns of the order table
+local PAD = 14
+
+function UI:OpenStats()
+  local id, prof = self:BuildShown()
+  self.stat = { key = ns.Orders.Key(id, prof) }
+  self:SetView("stats")
+end
+
+-- Builds you can edit: the ticked ones, or all of the class when none is ticked.
+local function StatBuilds()
+  local O, Sim, out = ns.Orders, ns.Sim, {}
+  local any = #O:Tracked() > 0
+  for _, sp in ipairs(Sim:SpecList()) do
+    for _, p in ipairs(PROFS) do
+      if not any or O:IsTracked(sp.id, p[1]) then
+        out[#out + 1] = { O.Key(sp.id, p[1]), sp.name .. " - " .. p[2]:lower() }
+      end
+    end
+  end
+  return out
+end
+
+-- The build being edited, with its working copy of the order. Typing never saves by itself.
+function UI:StatState()
+  local O, st = ns.Orders, self.stat or {}
+  self.stat = st
+  local builds, ok = StatBuilds(), false
+  for _, b in ipairs(builds) do if b[1] == st.key then ok = true end end
+  if not ok then st.key, st.rows = builds[1] and builds[1][1], nil end
+  if not st.key then return nil end
+  local id, prof = O.Split(st.key)
+  local prim = ns.Sim:PrimKey(id)
+  st.specID, st.prof, st.prim = id, prof, prim
+  if not st.rows then
+    local saved, scope = O:Saved(id, prof)
+    st.custom = saved ~= nil and not O:IsOff(id, prof)
+    st.scope = scope or "char"
+    st.dirty, st.err = false, nil
+    local r = O:Resolve(id, prof, prim, "base")
+    st.rows = O:Rows(saved or (r and r.raw) or (prim .. " > crit = haste = mastery = vers"), prim)
+  end
+  return st
+end
+
+local function StatLabel(stat, prim)
+  if stat == "primary" then return ({ str = "Strength", agi = "Agility", int = "Intellect" })[prim] or "Main stat" end
+  return ns.Orders.LABEL[stat]
+end
+
+function UI:CreateStats()
+  local O, root = ns.Orders, self.frame
+  local b = CreateFrame("Frame", nil, self.child)
+  b:SetSize(CW, 100)
+  self.statBox = b
+  b.back = S.Button(b, "< Back to gear", "link", function() UI:SetView("plan") end)
+  b.back:SetPoint("TOPLEFT", b, "TOPLEFT", 0, 0)
+
+  -- builds
+  local p = S.Panel(b, C.panel, 8, C.border)
+  b.builds = p
+  p:SetWidth(CW)
+  p:SetPoint("TOPLEFT", b, "TOPLEFT", 0, -32)
+  local function Lab(parent, text, font, color, x, y)
+    local l = S.Label(parent, font, color)
+    l:SetPoint("TOPLEFT", parent, "TOPLEFT", x, -y)
+    l:SetText(text)
+    return l
+  end
+  Lab(p, "What do you gear for?", "s14", C.text, PAD, 14)
+  Lab(p, "Dungeon", "s13", C.muted, 142, 40)
+  Lab(p, "Raid", "s13", C.muted, 340, 40)
+  b.specRows = {}
+  b.planLine = S.Divider(p, C.border)
+  b.planLabel = S.Label(p, "r13", C.sub)
+  b.planLabel:SetText("Weekly plan and crests follow")
+  b.main = S.Dropdown(p, 266, root, function()
+    local list = { { "", "What I'm playing" } }
+    if #O:Tracked() > 0 then for _, x in ipairs(StatBuilds()) do list[#list + 1] = x end end
+    return list
+  end, function(v) O:PickMain(v ~= "" and v or nil); UI:Refresh() end)
+
+  -- own order
+  local q = S.Panel(b, C.panel, 8, C.border)
+  b.order = q
+  q:SetWidth(CW)
+  Lab(q, "Custom stat priorities", "s14", C.text, PAD, 14)
+  b.build = S.Dropdown(q, 212, root, StatBuilds, function(v) UI.stat = { key = v }; UI:Refresh() end)
+  b.build:SetPoint("TOPLEFT", q, "TOPLEFT", PAD, -40)
+  b.custom = S.Checkbox(q, "Use my own order", function(c)
+    local st = UI:StatState()
+    if not st then return end
+    st.custom = c:GetChecked()
+    if O:Saved(st.specID, st.prof) then O:SetOff(st.specID, st.prof, not st.custom) end
+    UI:Refresh()
+  end, 220)
+  b.custom:SetPoint("TOPLEFT", q, "TOPLEFT", PAD + 224, -43)
+  b.community = S.Label(q, "r13", C.sub)
+  b.community:SetWidth(CW - PAD * 2)
+  b.community:SetWordWrap(true)
+  b.community:SetPoint("TOPLEFT", q, "TOPLEFT", PAD, -84)
+
+  local e = CreateFrame("Frame", nil, q) -- everything that only shows with your own order
+  b.editor = e
+  e:SetSize(CW - PAD * 2, 100)
+  e:SetPoint("TOPLEFT", q, "TOPLEFT", PAD, -80)
+  Lab(e, "Rank", "r12", C.muted, ST_X.rank, 2); Lab(e, "Stat", "r12", C.muted, ST_X.stat, 2)
+  Lab(e, "Cap or weight", "r12", C.muted, ST_X.mode, 2); Lab(e, "Amount", "r12", C.muted, ST_X.amt, 2)
+  Lab(e, "Worth", "r12", C.muted, ST_X.worth + 28, 2)
+  b.rows = {}
+  b.add = S.Button(e, "+", "primary", function() UI:AddStatRow() end)
+  b.add.autoPad = nil
+  b.add:SetSize(56, 30)
+  b.addNote = S.Label(e, "r12", C.muted)
+  b.addNote:SetText("Same rank = equal. Skip a number for a bigger drop.")
+  b.read = S.Label(e, "s13", C.green)
+  b.notes = S.Label(e, "r12", C.muted)
+  for _, l in ipairs({ b.read, b.notes }) do l:SetWidth(CW - PAD * 2); l:SetWordWrap(true) end
+  b.scopeLabel = S.Label(e, "r13", C.sub)
+  b.scopeLabel:SetText("Save for")
+  b.scope = S.Dropdown(e, 216, root, function() return { { "char", SCOPE_TEXT.char }, { "shared", SCOPE_TEXT.shared } } end,
+    function(v) UI.stat.scope, UI.stat.dirty = v, true; UI:Refresh() end)
+  b.reset = S.Button(e, "Reset", "ghost", function()
+    local st = UI:StatState()
+    O:Reset(st.specID, st.prof)
+    UI.stat = { key = st.key }
+    UI:Refresh()
+  end)
+  b.save = S.Button(e, "Save", "primary", function() UI:SaveStats() end)
+  for _, x in ipairs({ b.reset, b.save }) do x.autoPad = nil; x:SetSize(96, 30) end
+  b.reset:HookScript("OnEnter", function(btn)
+    GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
+    GameTooltip:AddLine("Reset", 1, 1, 1)
+    GameTooltip:AddLine("Removes this character's order first, then the one for all characters of this class. After that the community order is used.", 0.8, 0.8, 0.8, true)
+    GameTooltip:Show()
+  end)
+  b.reset:HookScript("OnLeave", GameTooltip_Hide)
+end
+
+function UI:SaveStats()
+  local st = self:StatState()
+  if not st then return end
+  for _, r in ipairs(self.statBox.rows) do r.amt:ClearFocus() end
+  local text, err = ns.Orders:RowsText(st.rows, st.prim)
+  local P
+  if text then P, err = ns.Orders:Save(st.specID, st.prof, text, st.scope, st.prim) end
+  if P then self.stat = { key = st.key } end
+  if P or err then self:Refresh() end
+end
+
+function UI:AddStatRow()
+  local st = self:StatState()
+  if not st or #st.rows >= 9 then return end
+  local have, top = {}, 0
+  for _, r in ipairs(st.rows) do
+    if r.mode ~= "cap" then have[r.stat] = true end
+    top = max(top, r.rank)
+  end
+  local pick
+  for _, s in ipairs({ "primary", "mastery", "haste", "crit", "vers" }) do if not have[s] then pick = s; break end end
+  st.rows[#st.rows + 1] = { rank = min(9, top + 1), stat = pick or "vers", mode = "none", amt = "" }
+  st.dirty = true
+  self:Refresh()
+end
+
+-- What the table means right now: the read-back line, notes, and what each row is worth.
+function UI:PaintStats()
+  local b, st = self.statBox, self.stat
+  local O = ns.Orders
+  local text, err = O:RowsText(st.rows, st.prim)
+  local P
+  if text then P, err = O:Parse(text, st.prim) end
+  b.read:SetText(P and P.text or ("|cffff8f6b" .. tostring(err) .. "|r"))
+  local notes = {}
+  for i, n in ipairs(P and P.notes or {}) do notes[i] = n .. "." end
+  if P and st.dirty then notes[#notes + 1] = "|cffffd76aNot saved yet.|r" end
+  b.notes:SetText(table.concat(notes, " "))
+  for i, r in ipairs(st.shown or {}) do
+    local v
+    if P then
+      if r.stat == "primary" then v = 1
+      elseif r.mode == "cap" then v = P.tgt[r.stat] and P.tgt[r.stat].w
+      else v = P.w[r.stat] end
+    end
+    b.rows[i].worth:SetText(v and fmt("%.2f", v) or "-")
+  end
+  b.save:SetDisabledLook(not P or not st.dirty and not (O:Saved(st.specID, st.prof) == nil))
+end
+
+local function StatRow(b, i)
+  local r = b.rows[i]
+  if r then return r end
+  local e, root = b.editor, UI.frame
+  r = {}
+  b.rows[i] = r
+  local function changed() UI.stat.dirty = true; UI:Refresh() end
+  r.rank = S.Dropdown(e, 56, root, function()
+    local t = {}
+    for n = 1, 9 do t[n] = { n, tostring(n) } end
+    return t
+  end, function(v) r.row.rank = v; changed() end)
+  r.stat = S.Dropdown(e, 118, root, function()
+    local t = {}
+    for n, s in ipairs({ "primary", "mastery", "haste", "crit", "vers" }) do t[n] = { s, StatLabel(s, UI.stat.prim) } end
+    return t
+  end, function(v)
+    r.row.stat = v
+    if v == "primary" then r.row.mode, r.row.amt = "none", "" end
+    changed()
+  end)
+  r.mode = S.Dropdown(e, 112, root, function() return MODES end, function(v)
+    if v ~= r.row.mode then r.row.amt = v == "weight" and "0.6" or "" end
+    r.row.mode = v
+    changed()
+    if v == "cap" then r.amt:SetFocus() end
+  end)
+  r.amt = S.EditBox(e, 76, function() UI:Refresh() end, function(_, text)
+    r.row.amt = text
+    UI.stat.dirty = true
+    UI:PaintStats()
+  end)
+  r.amt:SetMaxLetters(7)
+  r.worth = S.Label(e, "r13", C.sub)
+  r.worth:SetWidth(64)
+  r.worth:SetJustifyH("RIGHT")
+  r.del = S.Button(e, "\195\151", "ghost", function()
+    for k, x in ipairs(UI.stat.rows) do if x == r.row then table.remove(UI.stat.rows, k) break end end
+    r.amt:ClearFocus()
+    changed()
+  end)
+  r.del.autoPad = nil
+  r.del:SetSize(24, 24)
+  return r
+end
+
+function UI:LayoutStats()
+  local O, Sim = ns.Orders, ns.Sim
+  if not self.statBox then self:CreateStats() end
+  local b = self.statBox
+  b:Show()
+
+  -- builds table
+  local specs = Sim:SpecList()
+  local y = 62
+  for i, sp in ipairs(specs) do
+    local row = b.specRows[i]
+    if not row then
+      row = { name = S.Label(b.builds, "s13", C.text), cells = {} }
+      b.specRows[i] = row
+      for j, p in ipairs(PROFS) do
+        local prof, c = p[1], {}
+        row.cells[j] = c
+        c.tick = S.Checkbox(b.builds, "", function(x) O:Track(row.id, prof, x:GetChecked()); UI:Refresh() end, 20)
+        c.hero = S.Dropdown(b.builds, 156, self.frame, function()
+          local list, rec = { { 0, "Automatic (last used)" } }, O:Recommended(row.id, prof)
+          for _, h in ipairs(O:HeroList(row.id)) do list[#list + 1] = { h.id, h.name .. (h.id == rec and " (recommended)" or "") } end
+          return list
+        end, function(v) O:SetHero(row.id, prof, v ~= 0 and v or nil); if not UI.stat.dirty then UI.stat.rows = nil end; UI:Refresh() end)
+        c.tag = S.Label(b.builds, "r11", C.muted)
+      end
+    end
+    row.id = sp.id
+    row.name:SetText(sp.name)
+    row.name:SetPoint("TOPLEFT", b.builds, "TOPLEFT", PAD, -(y + 8))
+    row.name:Show()
+    for j, p in ipairs(PROFS) do
+      local c, x, prof = row.cells[j], j == 1 and 114 or 312, p[1]
+      local on = O:IsTracked(sp.id, prof)
+      local id, how = O:HeroFor(sp.id, prof)
+      local rec = O:Recommended(sp.id, prof)
+      c.tick:SetChecked(on)
+      c.tick:SetPoint("TOPLEFT", b.builds, "TOPLEFT", x, -(y + 3))
+      c.hero:SetPoint("TOPLEFT", b.builds, "TOPLEFT", x + 28, -y)
+      c.hero:SetValue(how == "chosen" and id or 0, O:HeroName(id) or "Not known yet")
+      c.hero:SetOff(not on)
+      c.tag:SetPoint("TOPLEFT", b.builds, "TOPLEFT", x + 40, -(y + 33))
+      local tag, col = "", C.muted
+      if on and id then
+        if id == rec then tag, col = "Recommended", C.green
+        elseif how == "chosen" then tag, col = "Your pick", C.blue
+        else tag, col = "Last used", C.blue end
+      end
+      c.tag:SetText(tag)
+      S.Color(c.tag, col)
+      for _, w in ipairs({ c.tick, c.hero, c.tag }) do w:Show() end
+    end
+    y = y + 52
+  end
+  for i = #specs + 1, #b.specRows do
+    b.specRows[i].name:Hide()
+    for _, c in ipairs(b.specRows[i].cells) do c.tick:Hide(); c.hero:Hide(); c.tag:Hide() end
+  end
+  b.planLine:ClearAllPoints()
+  b.planLine:SetPoint("TOPLEFT", b.builds, "TOPLEFT", PAD, -y)
+  b.planLine:SetPoint("TOPRIGHT", b.builds, "TOPRIGHT", -PAD, -y)
+  y = y + 10
+  b.planLabel:SetPoint("TOPLEFT", b.builds, "TOPLEFT", PAD, -(y + 8))
+  b.main:SetPoint("TOPLEFT", b.builds, "TOPLEFT", CW - PAD - 266, -y)
+  local mainText = "What I'm playing"
+  for _, x in ipairs(StatBuilds()) do if x[1] == O:Main() then mainText = x[2] end end
+  b.main:SetValue(O:Main() or "", mainText)
+  y = y + 42
+  b.builds:SetHeight(y)
+  local total = 32 + y + 12
+
+  -- own order
+  local st = self:StatState()
+  b.order:ClearAllPoints()
+  b.order:SetPoint("TOPLEFT", b, "TOPLEFT", 0, -total)
+  b.order:SetShown(st ~= nil)
+  if st then
+    for _, x in ipairs(StatBuilds()) do if x[1] == st.key then b.build:SetValue(x[1], x[2]) end end
+    b.custom:SetChecked(st.custom)
+    b.community:SetShown(not st.custom)
+    b.editor:SetShown(st.custom and true or false)
+    local h
+    if not st.custom then
+      local text, src = O:Status(st.specID, st.prof, st.prim)
+      b.community:SetText("|cffe8e4da" .. text .. "|r\n|cff8d8a82" .. src .. "\nTick the box to use your own.|r")
+      h = 84 + (b.community:GetStringHeight() or 48) + 14
+    else
+      -- rows in rank order; ties keep the order they were added
+      local shown = {}
+      for i, r in ipairs(st.rows) do shown[i] = { r, i } end
+      table.sort(shown, function(m, n) if m[1].rank ~= n[1].rank then return m[1].rank < n[1].rank end return m[2] < n[2] end)
+      for i, x in ipairs(shown) do shown[i] = x[1] end
+      st.shown = shown
+      local ry = 22
+      for i, row in ipairs(shown) do
+        local r = StatRow(b, i)
+        if r.row ~= row then r.amt:ClearFocus() end
+        r.row = row
+        local function At(w, x, dy) w:ClearAllPoints(); w:SetPoint("TOPLEFT", b.editor, "TOPLEFT", x, -(ry + (dy or 0))); w:Show() end
+        At(r.rank, ST_X.rank); At(r.stat, ST_X.stat); At(r.mode, ST_X.mode); At(r.worth, ST_X.worth, 8); At(r.del, ST_X.del, 3)
+        r.rank:SetValue(row.rank, tostring(row.rank))
+        r.stat:SetValue(row.stat, StatLabel(row.stat, st.prim))
+        r.mode:SetValue(row.mode, MODE_TEXT[row.mode])
+        r.mode:SetOff(row.stat == "primary")
+        At(r.amt, ST_X.amt)
+        r.amt:SetShown(row.mode ~= "none")
+        if r.amt:GetText() ~= row.amt then r.amt:SetText(row.amt) end
+        ry = ry + 36
+      end
+      for i = #shown + 1, #b.rows do for k, w in pairs(b.rows[i]) do if k ~= "row" then w:Hide() end end end
+      local function Put(w, x, dy) w:ClearAllPoints(); w:SetPoint("TOPLEFT", b.editor, "TOPLEFT", x, -(ry + (dy or 0))) end
+      Put(b.add, 0); Put(b.addNote, 68, 9)
+      b.add:SetDisabledLook(#shown >= 9)
+      ry = ry + 42
+      self:PaintStats()
+      Put(b.read, 0)
+      ry = ry + (b.read:GetStringHeight() or 16) + 4
+      Put(b.notes, 0)
+      ry = ry + max(30, b.notes:GetStringHeight() or 0) + 10
+      b.scope:SetValue(st.scope, SCOPE_TEXT[st.scope])
+      Put(b.scopeLabel, 0, 8); Put(b.scope, 62); Put(b.reset, 294); Put(b.save, 398)
+      ry = ry + 30
+      b.editor:SetHeight(ry)
+      h = 80 + ry + 14
+    end
+    b.order:SetHeight(h)
+    total = total + h
+  end
+  self:Place(b, total, 8)
 end
 
 function UI:CreateSimBox()
@@ -1236,7 +1479,6 @@ function UI:CreateSimBox()
     GameTooltip:Show()
   end)
   b.equip:HookScript("OnLeave", GameTooltip_Hide)
-  if ns.Orders then self:CreateStatBox(b) end
   b:Hide()
   self.simBox = b
 end
@@ -1258,7 +1500,7 @@ function UI:LayoutBestGear()
   local box = self.simBox
   self:Heading("Best gear")
   box:Show()
-  self:Place(box, ns.Orders and self:LayoutStatBox(box) or 72, 6)
+  self:Place(box, ns.Orders and self:LayoutBuildBox(box) or 72, 6)
 
   local specID, curID = self:SimSpecID()
   local profile = Sim:Profile()
@@ -1476,7 +1718,7 @@ function UI:SetTab(key)
 end
 
 function UI:SetView(v)
-  self.view = (v == "all") and "all" or "plan"
+  self.view = (v == "all" or v == "stats") and v or "plan"
   if self.area then self.area:ScrollToTop() end
   self:Refresh()
 end
@@ -1693,10 +1935,12 @@ function UI:Refresh()
   self.now:Hide()
   self.emptyUndo:Hide()
   if self.simBox then self.simBox:Hide() end
+  if self.statBox then self.statBox:Hide() end
   self.y = 0
   if view == "plan" then self:LayoutPlan(d)
   elseif view == "all" then self:LayoutAll(d)
   elseif view == "vault" then self:LayoutVault(d)
+  elseif view == "gear" and self.view == "stats" and ns.Orders and ns.Sim then self:LayoutStats()
   elseif view == "gear" then self:LayoutGear(d)
   else self:LayoutWeek(d) end
   for _, p in pairs(self.pools) do HideUnused(p) end
@@ -1796,7 +2040,7 @@ SlashCmdList.GEARSCOUT = function(msg)
     if arg == "all" or arg:sub(1, 4) == "all " then scope, text = "shared", arg:sub(5) end
     if text == "reset" then
       local what = ns.Orders:Reset(id, prof)
-      say(what and ("removed your order for " .. where .. (what == "shared" and " (all characters)" or " (this character)"))
+      say(what and ("removed your order for " .. where .. (what == "shared" and " (all characters of this class)" or " (this character)"))
         or ("no saved order for " .. where))
     elseif text ~= "" then
       local P, err = ns.Orders:Save(id, prof, text, scope, prim)
@@ -1804,7 +2048,7 @@ SlashCmdList.GEARSCOUT = function(msg)
     end
     local t, src = ns.Orders:Status(id, prof, prim)
     say(where .. ": " .. t .. ". " .. src)
-    UI.statDraft, UI.statError = nil, nil
+    UI.stat = nil
   elseif cmd == "slack" then
     db.ilvlSlack = tonumber(arg)
     print("|cffffd100GearScout:|r ilvl slack " .. (db.ilvlSlack or "default"))
@@ -1831,7 +2075,7 @@ SlashCmdList.GEARSCOUT = function(msg)
     print("  /gsc solo — toggle solo-only   /gsc time <minutes> — today's budget")
     print("  /gsc sim — best gear from your bags (stat estimate)   /gsc weights — stat weights for your spec")
     print("  /gsc stats — the stat order in use   /gsc stats <order> — set yours, e.g. mastery 1200 > haste = crit > vers")
-    print("  /gsc stats all <order> — for every character with this spec   /gsc stats reset")
+    print("  /gsc stats all <order> — for all characters of this class   /gsc stats reset")
     print("  /gsc effects [item link] — what the estimator reads from your trinkets and weapons")
     print("  /gsc compare — Best gear's final set vs the best alternative that differs in one or two slots")
     print("  /gsc slack <n> — suggest content n ilvls below its usual level   /gsc resetweek — clear progress/skips")

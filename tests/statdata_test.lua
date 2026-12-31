@@ -36,6 +36,11 @@ for id, e in pairs(SD.specs) do
   ok(type(e.agree) == "boolean", w .. ": agree")
   ok(type(e.sources) == "table" and #e.sources >= 1, w .. ": has a source")
   for _, u in ipairs(e.sources) do ok(u:match("^https://"), w .. ": source is a link") end
+  if e.rec then
+    ok(e.rec.st or e.rec.aoe, w .. ": rec names a hero talent")
+    for _, k in ipairs({ "st", "aoe" }) do ok(e.rec[k] == nil or names[e.rec[k]], w .. ": rec " .. k .. " is a hero talent name") end
+    date(e.rec.checked, w .. " rec"); ok(type(e.rec.src) == "string" and e.rec.src:match("^https://"), w .. ": rec source")
+  end
   check(w .. " default st", e.default.st, prim); check(w .. " default aoe", e.default.aoe, prim)
   for h, o in pairs(e.heroes or {}) do
     ok(names[h], w .. ": hero talent name " .. tostring(h))

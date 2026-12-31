@@ -66,6 +66,8 @@ SavedVariables: `GearScoutDB`. Progress, skips and probe data are stored per cha
 - **No-value returns.** `tostring(f())` errors when `f` returns nothing. Write `tostring((f()))`.
 - **Stat weights.** `Sim:Weights` picks: own order (this character, then shared), community order for the hero talent, spec default, SpecData. Secondaries use the ladder 0.60 / 0.52 / 0.45 / 0.38 with main stat 1.0; a target is worth 1.1 if listed above the main stat, 0.85 if listed first after it. Sam suggested 0.9 / 0.8; the one simmed set we have puts the best secondary near 0.67, and higher values would refuse good item level upgrades.
 - **Targets** count character-sheet rating only, never averaged trinket procs (`FXK` fields in Sim.lua).
+- **One format for orders.** The Stats page's table is only a view: `O:RowsText` / `O:Rows` turn it into the same text players type, and that text is what's saved. Rank gaps are `>>`.
+- **Hero talent for a build:** chosen by hand, last used in a raid or dungeon, last used at all, then the guides' pick (`rec` in StatData.lua).
 - **Plan vs. screen.** `Sim:PlanBuild()` (main build) drives crests and tasks; the Best gear box shows whichever build is picked. New planner code should use `PlanBuild`, not `CurrentSpecID` + `Profile`.
 - **Lua 5.1.** WoW runs Lua 5.1. Don't use `goto`, integer division `//`, or `utf8` in the addon.
 
@@ -84,6 +86,7 @@ A scheduled task ("GearScout weekly stat orders") re-checks the guides and edits
 - Hero-specific orders only where a source gives them. Rating targets only where a source states a rating for the current patch; percent caps go in `note`.
 - `tests/statdata_test.lua` checks every entry. Nothing is pushed unless all tests pass and only StatData.lua, the TOC version and README.md changed.
 - The version has to go up, or the Helper won't offer the update. If no order changed, nothing is pushed.
+- Recommended hero talents (`rec`): about 20 specs a week, oldest `checked` first, from the page in `src`. Leave `st` or `aoe` out when the guides don't clearly pick one or contradict themselves.
 - Archon isn't used yet: whether it allows automated reading hasn't been checked.
 
 ## Reading Sam's logs
@@ -99,7 +102,8 @@ Sixths Scout Helper uploads the saved file (`GearScout.lua`) to the Cloudflare D
 - Useful commands: `/gsc sim`, `/gsc compare`, `/gsc effects [item]`, `/gsc weights`, `/gsc learned`, `/gsc weekly`, `/gsc slack <n>`, `/gsc resetweek`.
 
 ## Status
-- **v0.6.12** (2026-12-30). Offline tests pass; **nothing since v0.6.3 is confirmed in game**. Own stat orders and targets, community orders per hero talent (`StatData.lua`), My builds, weapon DPS (`WEAPON_AP`), weekly update task.
+- **v0.6.13** (2026-12-30). Offline tests pass; **nothing since v0.6.3 is confirmed in game**. Stats page (`UI:LayoutStats`, `UI.stat` is the unsaved working copy), `S.Dropdown` / `S.OpenMenu`, recommended hero talents. Sam approved a mockup first: https://claude.ai/artifact/64dmsxDn4n8DCtGfzsaLPq
+- v0.6.12: own stat orders and targets, community orders per hero talent (`StatData.lua`), My builds, weapon DPS (`WEAPON_AP`), weekly update task.
 - v0.6.11: Sam's Coffer Key rule: `KeysWorthIt`/`KeyTier` (`D.keys.minTier` = 8) gate every key suggestion, `NO_KEY` and `DelveWhy` are the steps on lower tiers, `ClearedDelve` lets a tier finished this week count, `AddWeeklyDelve` gives a Delve weekly a task when nothing else does.
 - v0.6.10 fixes Best gear saying "Nothing you carry beats what you wear" while Sam's Feral druid wore a 263 Intellect PvP staff and carried a 285 Agility spear (reproduced in tests). `MarkLocks`/`Locks` decide when a worn item keeps its slot.
 - v0.6.9 adds weekly quests (`Data.weeklies`, `WeeklyState`, `ApplyWeeklies`) and the single hardest-first Prey task (`BestPrey`).
@@ -111,8 +115,8 @@ Sixths Scout Helper uploads the saved file (`GearScout.lua`) to the Cloudflare D
 
 ## Next up
 Each of these needs Sam's OK first.
-1. **Confirm v0.6.4 to v0.6.12 in game.** Read Sam's log first: the `season` line shows what the game reported.
-   - Stat box: layout and typing in the real client, the hero talent shown is right, and it changes when you swap hero talents.
+1. **Confirm v0.6.4 to v0.6.13 in game.** Read Sam's log first: the `season` line shows what the game reported.
+   - Stats page: layout, dropdown lists (position, closing) and typing amounts in the real client, the hero talent shown is right, and it changes when you swap hero talents.
    - Weapon DPS: `/gsc sim` on an Agility or Strength character shows "weapon dps" in the reasons and sensible percentages. The `ITEM_MOD_DAMAGE_PER_SECOND_SHORT` key is untested in game.
    - Tooltips show one line per ticked build; an off-spec build on a class with two main stats (druid, paladin, shaman, monk) may misread items that switch main stat.
    - Delves on a character under item level 283: no key task, "Save your Coffer Keys" note, vault Delves say non-bountiful, and the tracker shows DON'T USE YOUR KEY.

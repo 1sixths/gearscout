@@ -96,7 +96,12 @@ local function ParseExact(text, primKey)
   table.sort(order, function(a, b) if out[a] ~= out[b] then return out[a] > out[b] end return a < b end)
   for _, s in ipairs(order) do parts[#parts + 1] = fmt("%s %.2f", LABEL[s], out[s]) end
   out.primary = 1
-  return { w = out, tgt = {}, exact = true, text = "Main stat 1.00, " .. table.concat(parts, ", "), notes = notes }
+  local rows, rank = { { rank = 1, stat = "primary", mode = "none", amt = "" } }, 1
+  for i, s in ipairs(order) do
+    if i == 1 or out[s] ~= out[order[i - 1]] then rank = rank + 1 end
+    rows[#rows + 1] = { rank = rank, stat = s, mode = "weight", amt = fmt("%.3f", out[s]):gsub("0+$", ""):gsub("%.$", "") }
+  end
+  return { rows = rows, w = out, tgt = {}, exact = true, text = "Main stat 1.00, " .. table.concat(parts, ", "), notes = notes }
 end
 
 function O:Parse(raw, primKey)
@@ -106,21 +111,23 @@ function O:Parse(raw, primKey)
   text = text:lower():gsub("|", ""):gsub("\226\137\165", ">"):gsub("\226\137\136", "="):gsub("~", "=")
   text = text:gsub("(%d),(%d%d%d)%f[%D]", "%1%2")
   if text:find("%%") then return nil, "Targets use rating, not %. Example: mastery 1200 > haste > crit > vers" end
-  text = text:gsub(">%s*=", ">"):gsub("=%s*>", ">"):gsub(">[>%s]*>", ">")
+  text = text:gsub(">%s*=", ">"):gsub("=%s*>", ">")
   if not text:find(">", 1, true) and text:find("%d") then return ParseExact(text, primKey) end
 
-  -- groups of { stat, at }
-  local groups, seenPlain, seenTgt, primAt = {}, {}, {}, nil
-  for part in (text .. ">"):gmatch("([^>]*)>") do
-    local g = {}
+  -- groups of { stat, at = target, fixed = exact weight }. ">>" skips a rank: a bigger drop.
+  local groups, seenPlain, seenTgt, primAt, rank = {}, {}, {}, nil, 1
+  for part, arrows in (text .. ">"):gmatch("([^>]*)(>+)") do
+    local g = { rank = rank }
+    rank = rank + #arrows
     for tok in (part .. "="):gmatch("([^=]*)=") do
-      local at
+      local at, fixed
       local word = tok:gsub("[%(%)]", " "):gsub("%d+%.?%d*", function(n) at = at or tonumber(n); return " " end)
       if at then word = (" " .. word .. " "):gsub(" to ", " "):gsub(" until ", " "):gsub(" rating ", " "):gsub(" at ", " ") end
       local s, err = StatOf(word, primKey)
       if not s then return nil, err end
+      if at and at <= 3 and s ~= "primary" then at, fixed = nil, at end
       if s == "primary" then
-        if at then return nil, "Your main stat can't have a target." end
+        if at then return nil, "Your main stat can't have a target or weight. It's always 1." end
         if primAt then return nil, "Your main stat is listed twice." end
         primAt = #groups + 1
       elseif at then
@@ -134,32 +141,39 @@ function O:Parse(raw, primKey)
         if seenPlain[s] then return nil, fmt("%s is listed twice. Only a stat with a target can appear again.", LABEL[s]) end
         seenPlain[s] = true
       end
-      g[#g + 1] = { s = s, at = at }
+      g[#g + 1] = { s = s, at = at, fixed = fixed }
     end
     groups[#groups + 1] = g
   end
   local anySec = next(seenPlain) or next(seenTgt)
   if not anySec then return nil, "List at least one of mastery, haste, crit or vers." end
 
-  local w, tgt, level, notes = { primary = 1 }, {}, 0, {}
-  local low
+  local w, tgt, notes = { primary = 1 }, {}, {}
+  -- ranks count down from the main stat; targets listed right after it don't use one up
+  local base = primAt and groups[primAt].rank or 0
+  local low, laddered
+  local function Step(r) return LADDER[max(1, min(#LADDER, r - base))] end
   for i, g in ipairs(groups) do
     local allTgt = true
     for _, e in ipairs(g) do if not e.at then allTgt = false end end
     local v
     if primAt and i < primAt then v = ABOVE_MAIN
     elseif primAt and i == primAt then v = 1
-    elseif allTgt and level == 0 then v = TARGET_PUSH
-    else level = level + 1; v = LADDER[level] or LADDER[#LADDER] end
+    elseif allTgt and not laddered then v, base = TARGET_PUSH, g.rank
+    else v, laddered = Step(g.rank), true end
     for _, e in ipairs(g) do
       if e.at then tgt[e.s] = { at = e.at, w = v }
-      elseif e.s ~= "primary" then w[e.s] = v; low = min(low or v, v) end
+      elseif e.s ~= "primary" then
+        w[e.s] = e.fixed or v
+        low = min(low or w[e.s], w[e.s])
+      end
     end
   end
   local miss = {}
   for _, s in ipairs(ST) do if not w[s] and not tgt[s] then miss[#miss + 1] = s end end
   if #miss > 0 then
-    local v = LADDER[level + 1] or LADDER[#LADDER]
+    local v = Step(max(base, groups[#groups].rank) + 1)
+    v = min(v, low or v)
     local names = {}
     for i, s in ipairs(miss) do w[s] = v; names[i] = LABEL[s] end
     low = min(low or v, v)
@@ -171,16 +185,57 @@ function O:Parse(raw, primKey)
       notes[#notes + 1] = LABEL[s] .. " counts as your lowest stat once it's reached"
     end
   end
-  local out = {}
+  local out, rows = {}, {}
   for i, g in ipairs(groups) do
     local t = {}
     for j, e in ipairs(g) do
       local name = (e.s == "primary" and primKey and LABEL[primKey]) or LABEL[e.s]
-      t[j] = e.at and (name .. " to " .. O.Comma(e.at)) or name
+      t[j] = e.at and (name .. " to " .. O.Comma(e.at)) or e.fixed and fmt("%s %.2f", name, e.fixed) or name
+      rows[#rows + 1] = { rank = g.rank, stat = e.s, mode = e.at and "cap" or e.fixed and "weight" or "none",
+        amt = e.at and tostring(e.at) or e.fixed and tostring(e.fixed) or "" }
     end
-    out[i] = table.concat(t, " = ")
+    if i > 1 then out[#out + 1] = " " .. (">"):rep(g.rank - groups[i - 1].rank) .. " " end
+    out[#out + 1] = table.concat(t, " = ")
   end
-  return { w = w, tgt = tgt, text = table.concat(out, " > "), notes = notes }
+  return { w = w, tgt = tgt, text = table.concat(out), notes = notes, rows = rows }
+end
+
+-- The stats window's table <-> text. A row is { rank, stat, mode = "none" | "cap" | "weight", amt = text }.
+function O:RowsText(rows, primKey)
+  local list = {}
+  for i, r in ipairs(rows) do list[i] = { r = r, i = i } end
+  if #list == 0 then return nil, "Add a stat first." end
+  table.sort(list, function(a, b)
+    if a.r.rank ~= b.r.rank then return a.r.rank < b.r.rank end
+    if (a.r.mode == "cap") ~= (b.r.mode == "cap") then return a.r.mode == "cap" end
+    return a.i < b.i
+  end)
+  local out, prev = {}, nil
+  for _, e in ipairs(list) do
+    local r = e.r
+    local word = r.stat == "primary" and (primKey or "main") or r.stat
+    if r.stat ~= "primary" and r.mode ~= "none" then
+      local n = tonumber((tostring(r.amt or ""):gsub("[,%s]", "")))
+      if r.mode == "cap" then
+        if not n or n < 50 or n > 20000 or n ~= math.floor(n) then return nil, fmt("Type a cap for %s: rating from your character sheet, like 1200.", LABEL[r.stat]) end
+        word = word .. " " .. fmt("%d", n)
+      else
+        if not n or n < 0 or n > 3 then return nil, fmt("Type a weight for %s between 0 and 3. Your main stat is 1.", LABEL[r.stat]) end
+        word = word .. " " .. fmt("%.3f", n):gsub("0+$", ""):gsub("%.$", "")
+      end
+    end
+    if prev then out[#out + 1] = r.rank == prev and " = " or (" " .. (">"):rep(r.rank - prev) .. " ") end
+    out[#out + 1] = word
+    prev = r.rank
+  end
+  return table.concat(out)
+end
+
+function O:Rows(text, primKey)
+  local P = text and self:Parse(text, primKey)
+  local rows = {}
+  for i, r in ipairs(P and P.rows or {}) do rows[i] = { rank = r.rank, stat = r.stat, mode = r.mode, amt = r.amt } end
+  return rows
 end
 
 ---------------------------------------------------------------------------
@@ -210,12 +265,12 @@ end
 
 local function Mine()
   local db = DB()
-  if not db then return { on = {}, hero = {}, seen = {} } end
+  if not db then return { on = {}, hero = {}, seen = {}, off = {} } end
   if type(db.myBuilds) ~= "table" then db.myBuilds = {} end
   local ck = Char()
   local m = db.myBuilds[ck]
   if type(m) ~= "table" then m = {}; db.myBuilds[ck] = m end
-  m.on, m.hero, m.seen = m.on or {}, m.hero or {}, m.seen or {}
+  m.on, m.hero, m.seen, m.off = m.on or {}, m.hero or {}, m.seen or {}, m.off or {}
   return m
 end
 
@@ -223,7 +278,7 @@ local function Changed()
   if ns.Sim and ns.Sim.Invalidate then ns.Sim:Invalidate() end
 end
 
--- scope: "char" (this character) or "shared" (every character with this spec)
+-- scope: "char" (this character) or "shared" (every character of this class: orders are per spec)
 function O:Saved(specID, prof)
   local s = Store()
   if not s then return nil end
@@ -241,6 +296,7 @@ function O:Save(specID, prof, text, scope, primKey)
   if not s or not specID then return nil, "Your spec hasn't loaded yet. Try again in a moment." end
   local key = O.Key(specID, prof)
   text = Trim(text):gsub("|", "")
+  Mine().off[key] = nil
   if scope == "shared" then
     s.shared[key] = text
     local c = s.chars[Char()]
@@ -257,6 +313,13 @@ function O:Save(specID, prof, text, scope, primKey)
   return P
 end
 
+-- "Use my own order" switched off keeps the saved order but uses the community one (this character only).
+function O:IsOff(specID, prof) return Mine().off[O.Key(specID, prof)] and true or false end
+function O:SetOff(specID, prof, off)
+  Mine().off[O.Key(specID, prof)] = off and true or nil
+  Changed()
+end
+
 -- Removes this character's order first; if there is none, the shared one. Returns what was removed.
 function O:Reset(specID, prof)
   local s = Store()
@@ -264,6 +327,7 @@ function O:Reset(specID, prof)
   local key = O.Key(specID, prof)
   local c = s.chars[Char()]
   local what
+  Mine().off[key] = nil
   if c and c[key] then c[key] = nil; what = "char"
   elseif s.shared[key] then s.shared[key] = nil; what = "shared" end
   if what then Changed() end
@@ -301,13 +365,24 @@ function O:NoteHero()
   return changed
 end
 
--- hero tree id for a build, and how we know: "chosen", "seen here" (in a raid / dungeon), "seen" (last used)
+-- The hero talent the guides recommend for a build (id, or nil when they don't pick one).
+function O:Recommended(specID, prof)
+  local e = Entry(specID)
+  local name = e and e.rec and e.rec[(prof == "st") and "st" or "aoe"]
+  if not name then return nil end
+  for id, n in pairs(HeroNames()) do if n == name then return id end end
+end
+
+-- hero tree id for a build, and how we know: "chosen", "seen here" (in a raid / dungeon), "seen" (last used),
+-- "recommended" (never seen you play this spec)
 function O:HeroFor(specID, prof)
   local m = Mine()
   local key = O.Key(specID, prof)
   if m.hero[key] then return m.hero[key], "chosen" end
   if m.seen[key] then return m.seen[key], "seen here" end
   if m.seen[tostring(specID)] then return m.seen[tostring(specID)], "seen" end
+  local rec = self:Recommended(specID, prof)
+  if rec then return rec, "recommended" end
   return nil
 end
 
@@ -321,9 +396,9 @@ function O:HeroList(specID)
     local ok, ids = pcall(C_ClassTalents.GetHeroTalentSpecsForClassSpec, nil, specID)
     if ok and type(ids) == "table" then for _, id in ipairs(ids) do add(id) end end
   end
-  if #out == 0 then
-    local e = Entry(specID)
-    for id, name in pairs(HeroNames()) do if e and e.heroes and e.heroes[name] then add(id) end end
+  local e = Entry(specID)
+  for id, name in pairs(HeroNames()) do
+    if e and ((e.heroes and e.heroes[name]) or (e.rec and (e.rec.st == name or e.rec.aoe == name))) then add(id) end
   end
   table.sort(out, function(a, b) return a.id < b.id end)
   return out
@@ -332,15 +407,6 @@ end
 function O:SetHero(specID, prof, id)
   Mine().hero[O.Key(specID, prof)] = id
   Changed()
-end
-
-function O:CycleHero(specID, prof)
-  local list = self:HeroList(specID)
-  if #list == 0 then return end
-  local cur, idx = Mine().hero[O.Key(specID, prof)], 0
-  for i, h in ipairs(list) do if h.id == cur then idx = i end end
-  local nxt = list[idx + 1]
-  self:SetHero(specID, prof, nxt and nxt.id or nil) -- past the last one = automatic again
 end
 
 ---------------------------------------------------------------------------
@@ -358,7 +424,7 @@ end
 function O:Resolve(specID, prof, primKey, variant)
   if not specID then return nil end
   prof = (prof == "st") and "st" or "aoe"
-  if not variant then
+  if not variant and not self:IsOff(specID, prof) then
     local text, scope = self:Saved(specID, prof)
     local P = text and Cached(text, primKey)
     if P then return { P = P, src = scope, raw = text } end
@@ -385,7 +451,7 @@ function O:Status(specID, prof, primKey)
   if not r then return "Built-in weights", "No community order for this spec yet." end
   local tail
   if r.src == "char" then tail = "Your order, saved for this character."
-  elseif r.src == "shared" then tail = "Your order, saved for all your characters."
+  elseif r.src == "shared" then tail = "Your order, saved for all characters of this class."
   else
     local e = Entry(specID)
     local names, seen = {}, {}
@@ -417,6 +483,7 @@ function O:SetMain(specID, prof)
   if m.main == key then m.main = nil else m.main = key; m.on[key] = true end
   Changed()
 end
+function O:PickMain(key) Mine().main = key; if key then Mine().on[key] = true end; Changed() end
 -- sorted list of { key, specID, prof, main }
 function O:Tracked()
   local m, out = Mine(), {}

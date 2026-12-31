@@ -5,6 +5,8 @@ local ADDON, ns = ...
 --   "haste 1800 > mastery > haste > crit > vers" = haste to 1,800 rating, then mastery, then haste again.
 -- * default = used when your hero talent is unknown or has no order of its own; st = raid, aoe = dungeons.
 -- * heroes are keyed by the English names in heroNames. agree = false: the sources differ (newest one used).
+-- * rec = the hero talent the guides recommend for raid (st) and dungeons (aoe). Left out when they don't clearly
+--   pick one or contradict themselves (Assassination, for example).
 -- * Percent caps from guides go in note only; targets are rating numbers a source states for the current patch.
 -- tests/statdata_test.lua checks every entry.
 ns.StatData = {
@@ -56,6 +58,8 @@ ns.StatData = {
   },
   specs = {
     [250] = { name = "Blood", class = "DEATHKNIGHT", checked = "2026-12-30", agree = false,
+      rec = { st = "San'layn", aoe = "San'layn", note = "Modest edge; IV agrees.", checked = "2026-12-30",
+        src = "https://www.method.gg/guides/blood-death-knight/talents (12.1.7, 2026-12-07)" },
       default = { st = "str > haste > crit > mastery > vers", aoe = "str > haste > crit > mastery > vers" },
       heroes = {
         ["Deathbringer"] = { st = "str > crit > mastery > vers > haste", aoe = "str > crit > mastery > vers > haste" },
@@ -67,6 +71,8 @@ ns.StatData = {
         "https://www.icy-veins.com/wow/blood-death-knight-pve-tank-stat-priority (12.1.7, 2026-11-30)",
       } },
     [251] = { name = "Frost", class = "DEATHKNIGHT", checked = "2026-12-30", agree = false,
+      rec = { aoe = "Deathbringer", note = "Raid: IV contradicts itself. M+ by a few percent.", checked = "2026-12-30",
+        src = "https://www.icy-veins.com/wow/frost-death-knight-pve-dps-spec-builds-talents (12.1.7, 2026-11-30)" },
       default = { st = "str > crit > haste > mastery > vers", aoe = "str > crit > haste > mastery > vers" },
       note = "Method: crit > mastery >= haste > vers. IV (newer, used): haste > mastery; Deathbringer slightly less haste (no order given).",
       sources = {
@@ -74,6 +80,8 @@ ns.StatData = {
         "https://www.icy-veins.com/wow/frost-death-knight-pve-dps-stat-priority (12.1.7, 2026-11-30)",
       } },
     [252] = { name = "Unholy", class = "DEATHKNIGHT", checked = "2026-12-30", agree = true,
+      rec = { st = "Rider of the Apocalypse", aoe = "San'layn", checked = "2026-12-30",
+        src = "https://www.icy-veins.com/wow/unholy-death-knight-pve-dps-spec-builds-talents (12.1.7, 2026-11-30)" },
       default = { st = "str > crit > mastery > haste > vers", aoe = "str > crit > mastery > haste > vers" },
       note = "Method '=>' read as >. No hero or content split.",
       sources = {
@@ -81,6 +89,8 @@ ns.StatData = {
         "https://www.icy-veins.com/wow/unholy-death-knight-pve-dps-stat-priority (12.1.7, 2026-11-30)",
       } },
     [577] = { name = "Havoc", class = "DEMONHUNTER", checked = "2026-12-30", agree = true,
+      rec = { st = "Aldrachi Reaver", aoe = "Fel-Scarred", note = "Older Method (12.1.5) picks Fel-Scarred for raid. Icy Veins prefers Aldrachi Reaver in high keys.", checked = "2026-12-30",
+        src = "https://www.icy-veins.com/wow/havoc-demon-hunter-pve-dps-spec-builds-talents (12.1.7, 2026-11-30)" },
       default = { st = "agi > crit > mastery > haste > vers", aoe = "agi > crit > mastery > haste > vers" },
       note = "Sources agree. Method: Fel-Scarred favors mastery more, Aldrachi Reaver crit; no hero orders given.",
       sources = {
@@ -88,6 +98,8 @@ ns.StatData = {
         "https://www.method.gg/guides/havoc-demon-hunter/stats-races-and-consumables (12.1.5, 2026-10-16)",
       } },
     [581] = { name = "Vengeance", class = "DEMONHUNTER", checked = "2026-12-30", agree = false,
+      rec = { st = "Annihilator", aoe = "Annihilator", note = "Sources agree.", checked = "2026-12-30",
+        src = "https://www.icy-veins.com/wow/vengeance-demon-hunter-pve-tank-spec-builds-talents (12.1.7, 2026-11-30)" },
       default = { st = "agi > haste > mastery > vers > crit", aoe = "agi > haste > mastery > vers > crit" },
       note = "Uses Icy Veins (newer). Method defensive: haste > crit = vers = mastery.",
       sources = {
@@ -95,6 +107,8 @@ ns.StatData = {
         "https://www.method.gg/guides/vengeance-demon-hunter/stats-races-and-consumables (12.1.5, 2026-10-14)",
       } },
     [1480] = { name = "Devourer", class = "DEMONHUNTER", checked = "2026-12-30", agree = true,
+      rec = { st = "Void-Scarred", aoe = "Annihilator", note = "st is single target; IV takes Annihilator for raid cleave. Older Method (12.1.5) picks Annihilator for both.", checked = "2026-12-30",
+        src = "https://www.icy-veins.com/wow/devourer-demon-hunter-pve-dps-spec-builds-talents (12.1.7, 2026-11-30)" },
       default = { st = "int > mastery > haste > crit > vers", aoe = "int > mastery > haste > crit > vers" },
       heroes = {
         ["Annihilator"] = { st = "int > mastery > haste > crit > vers", aoe = "int > mastery > haste > crit > vers" },
@@ -106,6 +120,8 @@ ns.StatData = {
         "https://www.method.gg/guides/devourer-demon-hunter/stats-races-and-consumables (12.1.5, 2026-10-18)",
       } },
     [102] = { name = "Balance", class = "DRUID", checked = "2026-12-30", agree = false,
+      rec = { st = "Elune's Chosen", aoe = "Elune's Chosen", note = "Sources agree.", checked = "2026-12-30",
+        src = "https://www.icy-veins.com/wow/balance-druid-pve-dps-spec-builds-talents (12.1.7, 2026-11-30)" },
       default = { st = "int > mastery > haste = crit > vers", aoe = "int > mastery > haste = crit > vers" },
       heroes = {
         ["Elune's Chosen"] = { st = "int > mastery > haste > crit > vers", aoe = "int > mastery > haste > crit > vers" },
@@ -117,6 +133,8 @@ ns.StatData = {
         "https://www.method.gg/guides/balance-druid/stats-races-and-consumables (12.1.5, 2026-10-16)",
       } },
     [103] = { name = "Feral", class = "DRUID", checked = "2026-12-30", agree = false,
+      rec = { st = "Wildstalker", aoe = "Druid of the Claw", note = "Both marginal. Older Method (12.1.5) picks Druid of the Claw for raid too.", checked = "2026-12-30",
+        src = "https://www.icy-veins.com/wow/feral-druid-pve-dps-spec-builds-talents (12.1.7, 2026-11-30)" },
       default = { st = "agi > mastery > haste > crit > vers", aoe = "agi > mastery > crit > haste > vers" },
       note = "Only Icy Veins gives an order (notes crit higher in AoE for Druid of the Claw). Method gives none: no breakpoints, sim.",
       sources = {
@@ -124,6 +142,8 @@ ns.StatData = {
         "https://method.gg/guides/feral-druid/stats-races-and-consumables (12.1.7, 2026-12-02)",
       } },
     [104] = { name = "Guardian", class = "DRUID", checked = "2026-12-30", agree = false,
+      rec = { st = "Elune's Chosen", aoe = "Elune's Chosen", note = "Older Icy Veins gives Druid of the Claw a slight raid edge for skilled players.", checked = "2026-12-30",
+        src = "https://www.method.gg/guides/guardian-druid/talents (12.1.7, 2026-12-02)" },
       default = { st = "agi > haste > vers > mastery > crit", aoe = "agi > haste > vers > mastery > crit" },
       note = "Icy Veins survival order (newer). IV damage: haste > vers > crit > mastery. Method: haste > vers >= crit > mastery.",
       sources = {
@@ -131,6 +151,8 @@ ns.StatData = {
         "https://www.method.gg/guides/guardian-druid/stats-races-and-consumables (12.1.5, 2026-10-14)",
       } },
     [105] = { name = "Restoration", class = "DRUID", checked = "2026-12-30", agree = false,
+      rec = { st = "Wildstalker", aoe = "Wildstalker", note = "Sources agree.", checked = "2026-12-30",
+        src = "https://www.icy-veins.com/wow/restoration-druid-pve-healing-spec-builds-talents (12.1.7, 2026-11-30)" },
       default = { st = "int > haste > mastery > vers > crit", aoe = "int > mastery > haste > vers > crit" },
       note = "Uses Icy Veins (newer). Method raid: haste = mastery > crit >= vers; M+: haste > mastery > vers > crit.",
       sources = {
@@ -138,6 +160,8 @@ ns.StatData = {
         "https://www.method.gg/guides/restoration-druid/stats-races-and-consumables (12.1.5, 2026-10-13)",
       } },
     [1467] = { name = "Devastation", class = "EVOKER", checked = "2026-12-30", agree = false,
+      rec = { st = "Scalecommander", aoe = "Scalecommander", note = "Sources agree.", checked = "2026-12-30",
+        src = "https://www.icy-veins.com/wow/devastation-evoker-pve-dps-spec-builds-talents (12.1.7, 2026-11-30)" },
       default = { st = "int > crit > haste > mastery > vers", aoe = "int > crit > haste > mastery > vers" },
       note = "Uses Icy Veins (newer). Method: crit > haste = mastery > vers.",
       sources = {
@@ -145,6 +169,8 @@ ns.StatData = {
         "https://www.method.gg/guides/devastation-evoker/stats-races-and-consumables (12.1.5, 2026-10-13)",
       } },
     [1468] = { name = "Preservation", class = "EVOKER", checked = "2026-12-30", agree = true,
+      rec = { st = "Flameshaper", aoe = "Flameshaper", note = "Sources agree.", checked = "2026-12-30",
+        src = "https://www.method.gg/guides/preservation-evoker/talents (12.1.7, 2026-12-02)" },
       default = { st = "int > mastery > crit > haste > vers", aoe = "int > mastery > crit > haste > vers" },
       heroes = {
         ["Chronowarden"] = { st = "int > mastery > crit > haste > vers", aoe = "int > mastery > crit > haste > vers" },
@@ -156,6 +182,8 @@ ns.StatData = {
         "https://www.method.gg/guides/preservation-evoker/stats-races-and-consumables (12.1.5, 2026-10-13)",
       } },
     [1473] = { name = "Augmentation", class = "EVOKER", checked = "2026-12-30", agree = false,
+      rec = { st = "Chronowarden", note = "No single M+ pick: Chronowarden high keys, Scalecommander weekly keys.", checked = "2026-12-30",
+        src = "https://www.icy-veins.com/wow/augmentation-evoker-pve-dps-spec-builds-talents (12.1.7, 2026-11-30)" },
       default = { st = "int > mastery 1840 > crit = haste = mastery > vers", aoe = "int > mastery 1840 > crit = haste = mastery > vers" },
       heroes = {
         ["Chronowarden"] = { st = "int > mastery 1840 > crit > haste = mastery > vers", aoe = "int > mastery 1840 > crit > haste = mastery > vers" },
@@ -167,6 +195,8 @@ ns.StatData = {
         "https://www.method.gg/guides/augmentation-evoker/stats-races-and-consumables (12.1.5, 2026-10-13)",
       } },
     [253] = { name = "Beast Mastery", class = "HUNTER", checked = "2026-12-30", agree = false,
+      rec = { st = "Pack Leader", aoe = "Pack Leader", checked = "2026-12-30",
+        src = "https://www.icy-veins.com/wow/beast-mastery-hunter-pve-dps-spec-builds-talents (12.1.7, 2026-11-30)" },
       default = { st = "agi > mastery > haste > crit > vers", aoe = "agi > mastery > crit > vers > haste" },
       note = "ST agrees (Method '=>' read as >). AoE: Method has vers = haste; IV (newer, used) vers > haste.",
       sources = {
@@ -174,6 +204,8 @@ ns.StatData = {
         "https://www.icy-veins.com/wow/beast-mastery-hunter-pve-dps-stat-priority (12.1.7, 2026-11-30)",
       } },
     [254] = { name = "Marksmanship", class = "HUNTER", checked = "2026-12-30", agree = true,
+      rec = { st = "Sentinel", aoe = "Sentinel", checked = "2026-12-30",
+        src = "https://www.icy-veins.com/wow/marksmanship-hunter-pve-dps-spec-builds-talents (12.1.7, 2026-11-30)" },
       default = { st = "agi > crit > mastery > vers > haste", aoe = "agi > crit > mastery > vers > haste" },
       note = "No hero or content split.",
       sources = {
@@ -181,6 +213,8 @@ ns.StatData = {
         "https://www.icy-veins.com/wow/marksmanship-hunter-pve-dps-stat-priority (12.1.7, 2026-11-30)",
       } },
     [255] = { name = "Survival", class = "HUNTER", checked = "2026-12-30", agree = false,
+      rec = { st = "Sentinel", aoe = "Sentinel", checked = "2026-12-30",
+        src = "https://www.icy-veins.com/wow/survival-hunter-pve-dps-spec-builds-talents (12.1.7, 2026-11-30)" },
       default = { st = "agi > mastery > crit = haste > vers", aoe = "agi > mastery > crit = haste > vers" },
       note = "IV (newer, used): crit/haste interchangeable, no split. Method ST same; Method AoE: mastery > haste > crit > vers.",
       sources = {
@@ -188,6 +222,8 @@ ns.StatData = {
         "https://www.icy-veins.com/wow/survival-hunter-pve-dps-stat-priority (12.1.7, 2026-11-30)",
       } },
     [62] = { name = "Arcane", class = "MAGE", checked = "2026-12-30", agree = false,
+      rec = { st = "Sunfury", aoe = "Sunfury", note = "Method (2026-12-05) lists builds for both heroes without picking.", checked = "2026-12-30",
+        src = "https://www.icy-veins.com/wow/arcane-mage-pve-dps-spec-builds-talents (12.1.7, 2026-11-30)" },
       default = { st = "int > haste > crit > mastery > vers", aoe = "int > haste > crit > mastery > vers" },
       note = "Uses Icy Veins (newer), which says secondaries are very close. Method: haste > vers > crit > mastery.",
       sources = {
@@ -195,6 +231,8 @@ ns.StatData = {
         "https://www.method.gg/guides/arcane-mage/stats-races-and-consumables (12.1.5, 2026-10-16)",
       } },
     [63] = { name = "Fire", class = "MAGE", checked = "2026-12-30", agree = false,
+      rec = { st = "Sunfury", aoe = "Sunfury", note = "Sources agree.", checked = "2026-12-30",
+        src = "https://www.method.gg/guides/fire-mage/talents (12.1.7, 2026-12-03)" },
       default = { st = "int > haste > mastery > vers > crit", aoe = "int > haste > mastery > vers > crit" },
       note = "Uses Icy Veins (newer). Method: haste > vers > mastery > crit.",
       sources = {
@@ -202,6 +240,8 @@ ns.StatData = {
         "https://www.method.gg/guides/fire-mage/stats-races-and-consumables (12.1.5, 2026-10-14)",
       } },
     [64] = { name = "Frost", class = "MAGE", checked = "2026-12-30", agree = false,
+      rec = { st = "Spellslinger", aoe = "Frostfire", note = "Weak pick, very close. Method picks neither.", checked = "2026-12-30",
+        src = "https://www.icy-veins.com/wow/frost-mage-pve-dps-spec-builds-talents (12.1.7, 2026-12-22)" },
       default = { st = "int > mastery = crit > haste > vers", aoe = "int > mastery = crit > haste > vers" },
       note = "Uses Method (newer). Icy Veins: mastery > crit > haste > vers, haste evening out with gear.",
       sources = {
@@ -209,6 +249,8 @@ ns.StatData = {
         "https://www.icy-veins.com/wow/frost-mage-pve-dps-stat-priority (12.1.7, 2026-11-30)",
       } },
     [268] = { name = "Brewmaster", class = "MONK", checked = "2026-12-30", agree = false,
+      rec = { aoe = "Shado-Pan", note = "No raid pick: Icy Veins depends on build (Master of Harmony defensive, Shado-Pan offensive); older Method picks Shado-Pan.", checked = "2026-12-30",
+        src = "https://www.icy-veins.com/wow/brewmaster-monk-pve-tank-spec-builds-talents (12.1.7, 2026-11-30)" },
       default = { st = "agi > crit = vers > mastery > haste", aoe = "agi > crit = vers > mastery > haste" },
       note = "Uses Method (newer). Icy Veins defensive: crit > vers > mastery > haste; offensive: crit > mastery > vers > haste; says hero talents do not change it.",
       sources = {
@@ -216,6 +258,8 @@ ns.StatData = {
         "https://icy-veins.com/wow/brewmaster-monk-pve-tank-stat-priority (12.1.7, 2026-11-30)",
       } },
     [269] = { name = "Windwalker", class = "MONK", checked = "2026-12-30", agree = false,
+      rec = { st = "Shado-Pan", aoe = "Shado-Pan", note = "aoe is a lean: Icy Veins suggests Conduit for planned high keys. Method picks neither.", checked = "2026-12-30",
+        src = "https://www.icy-veins.com/wow/windwalker-monk-pve-dps-spec-builds-talents (12.1.7, 2026-11-30)" },
       default = { st = "agi > haste > crit > mastery > vers", aoe = "agi > haste > crit > mastery > vers" },
       note = "Uses Icy Veins (newer); says haste/crit/mastery very close. Method: haste > mastery = crit > vers.",
       sources = {
@@ -223,6 +267,8 @@ ns.StatData = {
         "https://www.method.gg/guides/windwalker-monk/stats-races-and-consumables (12.1.5, 2026-10-14)",
       } },
     [270] = { name = "Mistweaver", class = "MONK", checked = "2026-12-30", agree = false,
+      rec = { st = "Conduit of the Celestials", aoe = "Conduit of the Celestials", note = "Sources agree.", checked = "2026-12-30",
+        src = "https://www.icy-veins.com/wow/mistweaver-monk-pve-healing-spec-builds-talents (12.1.7, 2026-11-30)" },
       default = { st = "int > haste > crit > vers > mastery", aoe = "int > haste > mastery > crit > vers" },
       note = "Uses Icy Veins (newer). Method (raid and M+): haste > crit = vers > mastery.",
       sources = {
@@ -230,6 +276,8 @@ ns.StatData = {
         "https://www.method.gg/guides/mistweaver-monk/stats-races-and-consumables (12.1.5, 2026-10-14)",
       } },
     [65] = { name = "Holy", class = "PALADIN", checked = "2026-12-30", agree = false,
+      rec = { st = "Herald of the Sun", aoe = "Herald of the Sun", checked = "2026-12-30",
+        src = "https://www.icy-veins.com/wow/holy-paladin-pve-healing-spec-builds-talents (12.1.7, 2026-11-30)" },
       default = { st = "int > mastery > haste = crit > vers", aoe = "int > mastery > haste > crit > vers" },
       heroes = {
         ["Herald of the Sun"] = { st = "int > mastery > haste > crit > vers", aoe = "int > mastery > haste > crit > vers" },
@@ -241,6 +289,8 @@ ns.StatData = {
         "https://www.icy-veins.com/wow/holy-paladin-pve-healing-stat-priority (12.1.7, 2026-11-30)",
       } },
     [66] = { name = "Protection", class = "PALADIN", checked = "2026-12-30", agree = true,
+      rec = { st = "Lightsmith", aoe = "Lightsmith", checked = "2026-12-30",
+        src = "https://www.icy-veins.com/wow/protection-paladin-pve-tank-spec-builds-talents (12.1.7, 2026-11-30)" },
       default = { st = "str > haste > crit > vers > mastery", aoe = "str > haste > crit > vers > mastery" },
       note = "Matches IV offensive order; IV defensive order is haste > vers > mastery > crit. IV: ~20% haste for SotR uptime, ~25-30% to add Word of Glory.",
       sources = {
@@ -248,6 +298,8 @@ ns.StatData = {
         "https://www.icy-veins.com/wow/protection-paladin-pve-tank-stat-priority (12.1.7, 2026-11-30)",
       } },
     [70] = { name = "Retribution", class = "PALADIN", checked = "2026-12-30", agree = true,
+      rec = { st = "Herald of the Sun", aoe = "Herald of the Sun", note = "Default, not strong; Templar slightly ahead on single target. Method contradicts itself.", checked = "2026-12-30",
+        src = "https://www.icy-veins.com/wow/retribution-paladin-pve-dps-spec-builds-talents (12.1.7, 2026-11-30)" },
       default = { st = "str > mastery > haste > crit > vers", aoe = "str > mastery > haste > crit > vers" },
       note = "IV: crit slightly better on AoE for Templar (no order change given).",
       sources = {
@@ -255,6 +307,8 @@ ns.StatData = {
         "https://www.icy-veins.com/wow/retribution-paladin-pve-dps-stat-priority (12.1.7, 2026-11-30)",
       } },
     [256] = { name = "Discipline", class = "PRIEST", checked = "2026-12-30", agree = true,
+      rec = { st = "Voidweaver", aoe = "Oracle", checked = "2026-12-30",
+        src = "https://www.method.gg/guides/discipline-priest/talents (12.1.7, 2026-12-10)" },
       default = { st = "int > haste > mastery > crit > vers", aoe = "int > haste > mastery > crit > vers" },
       heroes = {
         ["Oracle"] = { st = "int > haste > mastery > crit > vers", aoe = "int > haste > mastery > crit > vers" },
@@ -266,6 +320,8 @@ ns.StatData = {
         "https://www.icy-veins.com/wow/discipline-priest-pve-healing-stat-priority (12.1.7, 2026-11-30)",
       } },
     [257] = { name = "Holy", class = "PRIEST", checked = "2026-12-30", agree = false,
+      rec = { st = "Oracle", aoe = "Oracle", note = "IV (newer): Oracle stronger in raid, no clear M+ winner.", checked = "2026-12-30",
+        src = "https://www.method.gg/guides/holy-priest/talents (12.1.5, 2026-10-13)" },
       default = { st = "int > crit > mastery > vers > haste", aoe = "int > crit > vers > haste > mastery" },
       note = "Raid agrees. M+: Method haste > vers = crit > mastery; IV (newer, used) crit > vers > haste > mastery.",
       sources = {
@@ -273,6 +329,8 @@ ns.StatData = {
         "https://www.icy-veins.com/wow/holy-priest-pve-healing-stat-priority (12.1.7, 2026-11-30)",
       } },
     [258] = { name = "Shadow", class = "PRIEST", checked = "2026-12-30", agree = true,
+      rec = { st = "Archon", note = "Mild. Conflict: IV (11-30) suggests starting with Voidweaver.", checked = "2026-12-30",
+        src = "https://www.method.gg/guides/shadow-priest/talents (12.1.7, 2026-12-07)" },
       default = { st = "int > mastery > haste > crit > vers", aoe = "int > haste > mastery > crit > vers" },
       heroes = {
         ["Archon"] = { st = "int > mastery > crit > haste > vers", aoe = "int > mastery > haste > crit > vers" },
@@ -291,6 +349,8 @@ ns.StatData = {
         "https://www.icy-veins.com/wow/assassination-rogue-pve-dps-stat-priority (12.1.7, 2026-11-30)",
       } },
     [260] = { name = "Outlaw", class = "ROGUE", checked = "2026-12-30", agree = false,
+      rec = { st = "Trickster", aoe = "Trickster", checked = "2026-12-30",
+        src = "https://www.icy-veins.com/wow/outlaw-rogue-pve-dps-spec-builds-talents (12.1.7, 2026-11-30)" },
       default = { st = "agi > crit > haste > vers > mastery", aoe = "agi > crit > haste > vers > mastery" },
       note = "Method: haste > crit > vers > mastery (~25% haste). IV (newer, used): crit to 40%, haste to 25% (30% raid, 25% M+; FAQ says 20-25%). Percent caps only.",
       sources = {
@@ -298,6 +358,8 @@ ns.StatData = {
         "https://icy-veins.com/wow/outlaw-rogue-pve-dps-stat-priority (12.1.7, 2026-11-30)",
       } },
     [261] = { name = "Subtlety", class = "ROGUE", checked = "2026-12-30", agree = false,
+      rec = { st = "Deathstalker", note = "M+ depends on key level. Method (12-02) contradicts itself.", checked = "2026-12-30",
+        src = "https://www.icy-veins.com/wow/subtlety-rogue-pve-dps-spec-builds-talents (12.1.7, 2026-11-30)" },
       default = { st = "agi > mastery > haste 700 > crit > haste > vers", aoe = "agi > mastery > haste 700 > crit > haste > vers" },
       heroes = {
         ["Deathstalker"] = { st = "agi > haste 1050 > mastery > haste > crit > vers", aoe = "agi > haste 1050 > mastery > haste > crit > vers" },
@@ -309,6 +371,8 @@ ns.StatData = {
         "https://www.icy-veins.com/wow/subtlety-rogue-pve-dps-stat-priority (12.1.7, 2026-11-30)",
       } },
     [262] = { name = "Elemental", class = "SHAMAN", checked = "2026-12-30", agree = false,
+      rec = { st = "Farseer", aoe = "Farseer", checked = "2026-12-30",
+        src = "https://www.icy-veins.com/wow/elemental-shaman-pve-dps-spec-builds-talents (12.1.7, 2026-11-30)" },
       default = { st = "int > mastery > haste > crit > vers", aoe = "int > mastery > haste > crit > vers" },
       heroes = {
         ["Farseer"] = { st = "int > mastery > haste > crit > vers", aoe = "int > mastery > haste > crit > vers" },
@@ -320,6 +384,8 @@ ns.StatData = {
         "https://www.icy-veins.com/wow/elemental-shaman-pve-dps-statistics-priority (12.1.7, 2026-11-30)",
       } },
     [263] = { name = "Enhancement", class = "SHAMAN", checked = "2026-12-30", agree = false,
+      rec = { st = "Stormbringer", aoe = "Stormbringer", note = "Sources agree.", checked = "2026-12-30",
+        src = "https://www.method.gg/guides/enhancement-shaman/talents (12.1.7, 2026-12-10)" },
       default = { st = "agi > mastery > haste > crit > vers", aoe = "agi > mastery > haste > crit > vers" },
       heroes = {
         ["Stormbringer"] = { st = "agi > crit > mastery > haste > vers", aoe = "agi > crit > mastery > haste > vers" },
@@ -331,6 +397,8 @@ ns.StatData = {
         "https://www.method.gg/guides/enhancement-shaman/stats-races-and-consumables (12.1.5, 2026-10-13)",
       } },
     [264] = { name = "Restoration", class = "SHAMAN", checked = "2026-12-30", agree = false,
+      rec = { st = "Totemic", aoe = "Totemic", note = "Farseer viable.", checked = "2026-12-30",
+        src = "https://www.icy-veins.com/wow/restoration-shaman-pve-healing-spec-builds-talents (12.1.7, 2026-11-30)" },
       default = { st = "int > crit > vers > haste > mastery", aoe = "int > crit > vers > haste > mastery" },
       note = "Uses Icy Veins (newer). Method: raid crit > vers = haste > mastery; M+ crit = vers = haste > mastery. IV: Haste strong in M+/short fights; Mastery near Crit in progression raid.",
       sources = {
@@ -338,6 +406,8 @@ ns.StatData = {
         "https://www.method.gg/guides/restoration-shaman/stats-races-and-consumables (12.1.5, 2026-10-16)",
       } },
     [265] = { name = "Affliction", class = "WARLOCK", checked = "2026-12-30", agree = false,
+      rec = { st = "Soul Harvester", aoe = "Soul Harvester", note = "Sources agree.", checked = "2026-12-30",
+        src = "https://www.method.gg/guides/affliction-warlock/talents (12.1.7, 2026-12-10)" },
       default = { st = "int > crit > haste = mastery > vers", aoe = "int > haste = crit > mastery > vers" },
       note = "Uses Method (newer). Icy Veins: haste > crit > mastery > vers, no split.",
       sources = {
@@ -345,6 +415,8 @@ ns.StatData = {
         "https://www.icy-veins.com/wow/affliction-warlock-pve-dps-stat-priority (12.1.7, 2026-11-30)",
       } },
     [266] = { name = "Demonology", class = "WARLOCK", checked = "2026-12-30", agree = false,
+      rec = { st = "Soul Harvester", aoe = "Diabolist", note = "ST edge small (~3%). Older Method (12.1.5) favors Diabolist overall without ranking ST.", checked = "2026-12-30",
+        src = "https://www.icy-veins.com/wow/demonology-warlock-pve-dps-spec-builds-talents (12.1.7, 2026-11-30)" },
       default = { st = "int > crit > haste = mastery > vers", aoe = "int > crit > haste = mastery > vers" },
       note = "Uses Method (newer). Icy Veins: haste to 22% > crit > mastery > haste > vers; says Mastery matters more in multitarget.",
       sources = {
@@ -352,6 +424,8 @@ ns.StatData = {
         "https://www.icy-veins.com/wow/demonology-warlock-pve-dps-stat-priority (12.1.7, 2026-11-30)",
       } },
     [267] = { name = "Destruction", class = "WARLOCK", checked = "2026-12-30", agree = false,
+      rec = { st = "Hellcaller", aoe = "Diabolist", note = "aoe from Icy Veins (2026-11-30); Method says both viable in M+.", checked = "2026-12-30",
+        src = "https://www.method.gg/guides/destruction-warlock/talents (12.1.7, 2026-12-10)" },
       default = { st = "int > haste > crit > mastery > vers", aoe = "int > haste > crit > mastery > vers" },
       note = "Uses Icy Veins (newer): haste to 22% > crit > mastery > haste > vers. Method: haste > crit = mastery > vers.",
       sources = {
@@ -359,6 +433,8 @@ ns.StatData = {
         "https://www.method.gg/guides/destruction-warlock/stats-races-and-consumables (12.1.5, 2026-10-13)",
       } },
     [71] = { name = "Arms", class = "WARRIOR", checked = "2026-12-30", agree = true,
+      rec = { st = "Slayer", aoe = "Slayer", note = "Method (older, 10-25) says Colossus better AoE, gap small; IV used.", checked = "2026-12-30",
+        src = "https://www.icy-veins.com/wow/arms-warrior-pve-dps-spec-builds-talents (12.1.7, 2026-11-30)" },
       default = { st = "str > crit > haste > mastery > vers", aoe = "str > crit > haste > mastery > vers" },
       note = "Same order; no hero-specific order (Method: crit worth more on Colossus). IV: secondaries very close at highest gear.",
       sources = {
@@ -366,6 +442,8 @@ ns.StatData = {
         "https://www.icy-veins.com/wow/arms-warrior-pve-dps-stat-priority (12.1.7, 2026-11-30)",
       } },
     [72] = { name = "Fury", class = "WARRIOR", checked = "2026-12-30", agree = false,
+      rec = { st = "Slayer", note = "M+: IV says both hero talents perform very similarly. Method makes no pick.", checked = "2026-12-30",
+        src = "https://www.icy-veins.com/wow/fury-warrior-pve-dps-spec-builds-talents (12.1.7, 2026-11-30)" },
       default = { st = "str > mastery > haste > vers > crit", aoe = "str > mastery > haste > vers > crit" },
       note = "Method: mastery > haste > crit = vers. IV (newer, used): vers > crit; same for Mountain Thane and Slayer.",
       sources = {
@@ -373,6 +451,8 @@ ns.StatData = {
         "https://www.icy-veins.com/wow/fury-warrior-pve-dps-stat-priority (12.1.7, 2026-11-30)",
       } },
     [73] = { name = "Protection", class = "WARRIOR", checked = "2026-12-30", agree = false,
+      rec = { aoe = "Mountain Thane", note = "IV (newer) calls both viable, no raid pick (Colossus leads single target); bases M+ build on Mountain Thane.", checked = "2026-12-30",
+        src = "https://www.method.gg/guides/protection-warrior/talents (12.1.5, 2026-10-14)" },
       default = { st = "str > haste > crit > vers > mastery", aoe = "str > haste > crit > vers > mastery" },
       note = "Minor: Method has crit = vers; IV (newer, used) lists crit then vers, 'roughly equal'. IV: crit gains value in M+.",
       sources = {

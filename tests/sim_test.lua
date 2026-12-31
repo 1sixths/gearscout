@@ -1382,27 +1382,52 @@ do
   for k, v in pairs(br) do BASE_RATING[k] = v end
   equip(1, eHead); clearBags(); bag(better); Sim:Invalidate(); GS.db.simProfile = "st"; UI.frame:Show(); UI:Refresh()
   local b = UI.simBox
-  ok(not b.input._shown and b.edit.text._text == "Edit stats", "editor starts closed")
-  click(b.edit); ok(b.input._shown and b.save._shown, "editor opens")
-  local function typeIn(t) b.input:SetText(t); b.input._scripts.OnTextChanged(b.input, true) end
-  typeIn("mastery 1200 > int > haste = crit > vers = mastery"); ok(b.hint._text:find("Mastery to 1,200 > Int"), "live read-back")
-  UI:Refresh(); ok(b.input._text:find("1200"), "a refresh doesn't eat what you type")
-  typeIn("mastery > banana"); ok(b.hint._text:find("banana"), "live error")
-  click(b.save); ok(b.hint._text:find("banana") and not O:Saved(1467, "st"), "bad text isn't saved")
-  typeIn("mastery 1200 > int > haste = crit > vers = mastery"); click(b.save)
-  ok(O:Saved(1467, "st") and b.status._text:find("this character"), "saved for this character")
+  local menuOf = function() for _, f in ipairs(frames) do if f.list and f.rows and f.owner then return f end end end
+  local function choose(dd, text) -- open a dropdown and click the line with this text
+    click(dd); local m = menuOf(); ok(m._shown and m.owner == dd, "dropdown opens for " .. text)
+    for _, r in ipairs(m.rows) do if r._shown and r.text._text:find(text, 1, true) then click(r); ok(not m._shown, "and closes"); return end end
+    error("FAIL: no menu line " .. text)
+  end
+  click(b.stats); local s = UI.statBox
+  ok(s and s._shown and not b._shown, "Stats opens its own page")
+  ok(s.specRows[1].name._text == "Devastation" and s.specRows[3].name._shown, "one line per spec")
+  ok(s.build.value == "1467:st" and not s.editor._shown and s.community._shown, "starts on the build you were looking at, own order off")
+  click(s.custom); ok(s.editor._shown and #UI.stat.rows == 5 and s.rows[1].stat.text._text == "Intellect", "own order starts from the current one")
+  ok(s.rows[1].mode.disabled and s.rows[2].worth._text == "0.60", "main stat has no cap; worth is shown")
+  -- build the order from the mockup
+  local function row(name) for i, r in ipairs(UI.stat.shown) do if r.stat == name then return s.rows[i], r end end end
+  local function typeIn(r, t) r.amt:SetText(t); r.amt._scripts.OnTextChanged(r.amt, true) end
+  choose(row("primary").rank, "2"); choose(row("mastery").rank, "1")
+  choose(row("mastery").mode, "Cap"); ok(s.read._text:find("Type a cap for Mastery") and s.save.disabled, "says a cap is missing, can't save")
+  typeIn(row("mastery"), "1,200"); ok(s.read._text:find("Mastery to 1,200 > Int"), "live read-back: " .. s.read._text)
+  UI:Refresh(); ok(row("mastery").amt._text == "1,200", "a refresh doesn't eat what you type")
+  choose(row("haste").rank, "3"); choose(row("crit").rank, "3"); choose(row("vers").rank, "5")
+  ok(s.read._text == "Mastery to 1,200 > Int > Haste = Crit >> Vers" or s.read._text == "Mastery to 1,200 > Int > Crit = Haste >> Vers", "table reads as an order: " .. s.read._text)
+  ok(s.notes._text:find("Not saved yet") and not O:Saved(1467, "st"), "nothing saved until Save")
+  click(s.add); ok(#UI.stat.rows == 6 and UI.stat.rows[6].stat == "mastery" and UI.stat.rows[6].rank == 6, "+ offers the capped stat's later spot")
+  choose(s.rows[6].mode, "Weight"); typeIn(s.rows[6], "0.2"); ok(s.rows[6].worth._text == "0.20", "exact weight")
+  click(s.rows[6].del); ok(#UI.stat.rows == 5 and not s.rows[6].rank._shown, "row removed")
+  click(s.save); ok(O:Saved(1467, "st") and s.custom:GetChecked() and s.save.disabled, "saved for this character")
+  local _, tg = Sim:Weights(1467, "st"); ok(tg.mastery.at == 1200, "and used")
+  click(s.custom); ok(select(2, Sim:Weights(1467, "st")) == nil and s.community._shown, "unticking goes back to the community order")
+  click(s.custom); ok(#UI.stat.rows == 5 and select(2, Sim:Weights(1467, "st")), "ticking brings yours back")
+  choose(s.scope, "All characters of this class"); click(s.save); local _, sc = O:Saved(1467, "st"); ok(sc == "shared", "saved for the class")
+  click(s.back); ok(b._shown and not s._shown and b.status._text:find("all characters of this class"), "back to gear")
   local t = {}
   for i = 1, UI.pools.text.n do t[#t + 1] = UI.pools.text.items[i]._text end
   ok(table.concat(t, "\n"):find("Mastery target:"), "target progress line")
-  click(b.scope); click(b.save); local _, sc = O:Saved(1467, "st"); ok(sc == "shared" and b.status._text:find("all your characters"), "saved for all characters")
-  click(b.reset); ok(not O:Saved(1467, "st"), "reset")
-  click(b.edit); ok(not b.input._shown, "editor closes")
-  click(b.track); ok(O:IsTracked(1467, "st") and b.main.text._text == "Main build" and b.chips[1]._shown, "build ticked, shown as a chip and main")
-  UI:ShowBuild(1468, "aoe"); click(b.track); ok(#O:Tracked() == 2 and GS.db.simSpec == 1468, "second build")
-  local ps, pp = Sim:PlanBuild(); ok(ps == 1467 and pp == "st", "the plan follows the main build, not the one on screen")
+  click(b.stats); click(s.reset); ok(not O:Saved(1467, "st"), "reset")
+  -- builds, main build
+  ok(s.specRows[1].cells[2].hero.disabled, "hero talent grayed out until ticked")
+  click(s.specRows[1].cells[2].tick); ok(O:IsTracked(1467, "st") and not s.specRows[1].cells[2].hero.disabled, "raid build ticked")
+  click(s.specRows[2].cells[1].tick); ok(#O:Tracked() == 2 and s.main.text._text == "Devastation - raid", "first ticked build is main")
+  choose(s.build, "Preservation - dungeon"); ok(UI.stat.key == "1468:aoe", "switch the build being edited")
+  choose(s.main, "Preservation"); ok(O:Main() == "1468:aoe", "main build picked"); choose(s.main, "Devastation")
+  UI:ShowBuild(1468, "aoe"); local ps, pp = Sim:PlanBuild(); ok(ps == 1467 and pp == "st", "the plan follows the main build, not the one on screen")
   local tl = tip(better); ok(tl[2] and tl[2][1]:find("Devastation raid: %+") and tl[3][1]:find("Preservation dungeons: "), "tooltip has a line per build")
-  click(b.chips[1]); ok(GS.db.simSpec == nil and GS.db.simProfile == "st", "chip switches builds")
-  click(b.track); UI:ShowBuild(1468, "aoe"); click(b.track); ok(#O:Tracked() == 0 and Sim:PlanBuild() == 1467, "unticked")
+  click(s.back); ok(b.chips[1]._shown, "chips for ticked builds"); click(b.chips[1]); ok(GS.db.simSpec == nil and GS.db.simProfile == "st", "chip switches builds")
+  click(b.stats); click(s.specRows[1].cells[2].tick); click(s.specRows[2].cells[1].tick); ok(#O:Tracked() == 0 and Sim:PlanBuild() == 1467 and s.main.text._text == "What I'm playing", "unticked")
+  UI:SetTab("week"); ok(not s._shown, "hidden on other tabs"); UI:SetTab("gear"); ok(b._shown and not s._shown, "the tab opens on gear")
   UI:ShowBuild(1467, "st"); GS.db.simProfile = "auto"
   printed = {}
   SlashCmdList.GEARSCOUT("stats all Mastery 1200 > haste = crit > vers"); ok(printed[1]:find("Mastery to 1,200"), "/gsc stats all")

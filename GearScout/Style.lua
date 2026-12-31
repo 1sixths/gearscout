@@ -212,6 +212,8 @@ local KINDS = {
     font = "r13", selFont = "s13", h = 32, sel = SEL },
   tip = { fill = C.row, border = nil, fg = C.sub, hover = C.rowHover, press = C.bg,
     font = "r12", left = true, h = 34, sel = SEL },
+  drop = { fill = C.ghost, border = C.border, fg = C.text, hover = C.rowHover, press = C.bg,
+    font = "r13", left = true, h = 30 },
   tab = { skin = false, fg = C.muted, hoverFg = C.text, font = "r13", selFont = "s13", pad = 14, h = 34,
     underline = true, sel = { fg = C.gold } },
   link = { skin = false, fg = C.gold, hoverFg = C.goldHi, font = "r13", pad = 2, h = 24 },
@@ -362,6 +364,69 @@ end
 ---------------------------------------------------------------------------
 -- Checkbox with label; :SetChecked / :GetChecked; onClick(self) after the toggle
 ---------------------------------------------------------------------------
+-- Pick-one list under a button. items = { { value, text } }; click outside or scroll to close.
+local menu
+function S.CloseMenu() if menu then menu:Hide() end end
+function S.OpenMenu(owner, root, items, current, onPick)
+  if menu and menu:IsShown() and menu.owner == owner then menu:Hide() return end
+  if not menu then
+    menu = CreateFrame("Button", nil, root) -- the click catcher; the list sits on it
+    menu:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    menu:SetScript("OnClick", function(self) self:Hide() end)
+    menu:EnableMouseWheel(true)
+    menu:SetScript("OnMouseWheel", function(self) self:Hide() end)
+    menu.list = S.Panel(menu, C.panel, 8, C.goldBorder)
+    menu.list:EnableMouse(true)
+    menu.rows = {}
+  end
+  menu.owner = owner
+  menu:SetParent(root)
+  menu:ClearAllPoints()
+  menu:SetAllPoints(UIParent)
+  menu:SetFrameStrata("FULLSCREEN_DIALOG")
+  local w = max(owner:GetWidth(), 60)
+  for i, it in ipairs(items) do
+    local b = menu.rows[i]
+    if not b then
+      b = S.Button(menu.list, "", "tip", nil, 6)
+      b:SetHeight(26)
+      menu.rows[i] = b
+    end
+    b:SetText(it[2])
+    b:SetSelected(it[1] == current)
+    b.onClick = function() menu:Hide(); onPick(it[1]) end
+    w = max(w, TextWidth(b.text) + 32)
+    b:Show()
+  end
+  for i = #items + 1, #menu.rows do menu.rows[i]:Hide() end
+  for i = 1, #items do
+    menu.rows[i]:SetWidth(w - 8)
+    menu.rows[i]:ClearAllPoints()
+    menu.rows[i]:SetPoint("TOPLEFT", menu.list, "TOPLEFT", 4, -4 - (i - 1) * 26)
+  end
+  menu.list:SetSize(w, #items * 26 + 8)
+  menu.list:ClearAllPoints()
+  menu.list:SetPoint("TOPLEFT", owner, "BOTTOMLEFT", 0, -2)
+  menu.list:SetClampedToScreen(true)
+  menu:Show()
+end
+
+-- Dropdown button. items() returns { { value, text } }. d:SetValue(value, text) shows a choice.
+function S.Dropdown(parent, width, root, items, onPick)
+  local d
+  d = S.Button(parent, "", "drop", function(self) S.OpenMenu(self, root, items(self), self.value, function(v) onPick(v, self) end) end)
+  d:SetSize(width, 30)
+  d.text:SetWidth(width - 34)
+  d.arrow = d:CreateTexture(nil, "OVERLAY")
+  d.arrow:SetSize(10, 10)
+  d.arrow:SetPoint("RIGHT", d, "RIGHT", -10, 0)
+  d.arrow:SetTexture("Interface\\Buttons\\Arrow-Down-Up")
+  d.arrow:SetVertexColor(C.gold[1], C.gold[2], C.gold[3], 1)
+  function d:SetValue(v, text) self.value = v; self:SetText(text or "") end
+  function d:SetOff(off) self:SetDisabledLook(off); self:SetAlpha(off and 0.45 or 1) end
+  return d
+end
+
 -- One-line text box. onEnter(self, text) runs on Enter, onType(self, text) while typing.
 function S.EditBox(parent, width, onEnter, onType)
   local e = CreateFrame("EditBox", nil, parent)
