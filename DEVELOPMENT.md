@@ -36,6 +36,9 @@ On top of that it adds:
 | StatData.lua | Community stat orders per spec, hero talent and content (`st` = raid, `aoe` = dungeons), with sources and dates. **The weekly update edits only this file** (plus version and README) |
 | StatOrders.lua | `ns.Orders`: reads typed orders, targets and weights; saves them per character or shared (`db.statOrders`); hero talent detection; My builds and main build (`db.myBuilds`) |
 | EffectData.lua | Researched trinket/weapon effects; 31 of 33 proc rates are from Wowhead (`/cn/` mirror shows "每分钟触发 N 次"); `dpsBaseline` table |
+| TrinketData.lua | Trinket sims from Bloodmallet, 29 specs. **Generated**: run `python3 tools/update_trinkets.py`, never edit by hand |
+| TrinketTiers.lua | Guide trinket rankings (Icy Veins) for the 11 specs without sims. Edited by hand |
+| Trinkets.lua | `ns.Trinkets`: `Rate` (sim % or tier at an item level), `Kind`, `Average`, `Source` |
 | Core.lua | Task model, `BuildTasks`, greedy `Plan`, per-character progress, skip kinds (now/week/never), `WhyText`, `VaultGrid`, `TaskTab` |
 | Crests.lua | Crest upgrade rows: ranked by sim % per crest; skips slots Best gear replaces. `MistEarned`/`RankCost` = Warband half price; free ranks come from `C_ItemUpgrade.GetHighWatermarkForItem`; trade-ups need the achievement on that character |
 | Sources.lua | Vault loot, world quests, tier/Catalyst (cap 4; order: kept by Best gear → track → ilvl → token boss not killed), events, Labyrinth, Wah'du, renown (only once reached), Agmera/Marl, Azta'rec, Talebound note, catch-up, `LogSeason` |
@@ -68,7 +71,9 @@ SavedVariables: `GearScoutDB`. Progress, skips and probe data are stored per cha
 - **Targets** count character-sheet rating only, never averaged trinket procs (`FXK` fields in Sim.lua).
 - **One format for orders.** The Stats page's table is only a view: `O:RowsText` / `O:Rows` turn it into the same text players type, and that text is what's saved. Rank gaps are `>>`.
 - **Hero talent for a build:** chosen by hand, last used in a raid or dungeon, last used at all, then the guides' pick (`rec` in StatData.lua).
-- **Trinket rule (Sam agreed 2026-12-30).** `HoldTrinkets` / `TrinketVerdict` in Sim.lua run after the search: ties under 1% keep the worn trinket, wins that rest on the new trinket's own estimated effect are only listed, 13+ item levels or a better copy still swaps, PvP trinkets never enter the pool. So trinket results depend on what's worn, on purpose. `Sim.trinketRule = false` is for tests only.
+- **Trinket rule (Sam agreed 2026-12-30).** The gear search ignores trinkets; `PickTrinkets` / `TrinketVerdict` in Sim.lua choose them afterwards. Sims first, then guide tiers, then the tooltip guess. Ties under 1% keep the worn trinket, an unrated trinket never replaces a rated one, wins that rest on a guessed effect are only listed, 13+ item levels or a better copy still swaps, and PvP trinkets need a sim.
+- **Trinket sims** are % over an empty slot for a well-geared profile. In simmed specs `Contrib` makes a trinket worth exactly that; one without a sim stands in as an average trinket so totals stay on one scale, and that average never picks a trinket.
+- **More on the trinket rule.** So trinket results depend on what's worn, on purpose. `Sim.trinketRule = false` is for tests only.
 - **Proc uptime** is `1 - exp(-rppm/60 * duration)`: a proc while the buff is up only refreshes it. SimulationCraft's `sc_spell_data.inc` (midnight branch) has the real rates.
 - **Gambles get said out loud (Sam's Marl rule).** Keep a low-odds task, but make the first step and note say it's a gamble and name better uses (`GS:MarlGamble`).
 - **Plan vs. screen.** `Sim:PlanBuild()` (main build) drives crests and tasks; the Best gear box shows whichever build is picked. New planner code should use `PlanBuild`, not `CurrentSpecID` + `Profile`.
@@ -87,9 +92,11 @@ SavedVariables: `GearScoutDB`. Progress, skips and probe data are stored per cha
 A scheduled task ("GearScout weekly stat orders") re-checks the guides and edits `StatData.lua`.
 - Change an order only when two sources agree on the new one, or when the source the entry is based on has itself changed. Otherwise leave it and note the difference.
 - Hero-specific orders only where a source gives them. Rating targets only where a source states a rating for the current patch; percent caps go in `note`.
-- `tests/statdata_test.lua` checks every entry. Nothing is pushed unless all tests pass and only StatData.lua, the TOC version and README.md changed.
+- `tests/statdata_test.lua` and `tests/trinketdata_test.lua` check every entry. Nothing is pushed unless all tests pass and only StatData.lua, TrinketData.lua, TrinketTiers.lua, the TOC version and README.md changed.
 - The version has to go up, or the Helper won't offer the update. If no order changed, nothing is pushed.
 - Recommended hero talents (`rec`): about 20 specs a week, oldest `checked` first, from the page in `src`. Leave `st` or `aoe` out when the guides don't clearly pick one or contradict themselves.
+- Trinket sims: `python3 tools/update_trinkets.py` (needs bloodmallet.com in Sam's allowed domains; the FAQ says the data is free to use and asks for credit). It rewrites TrinketData.lua only when something moved by 0.5% or more.
+- Trinket rankings (TrinketTiers.lua): re-read the 11 Icy Veins pages when their date changes. Check each new name's item ID; never guess one.
 - Archon isn't used yet: whether it allows automated reading hasn't been checked.
 
 ## Reading Sam's logs
@@ -105,7 +112,8 @@ Sixths Scout Helper uploads the saved file (`GearScout.lua`) to the Cloudflare D
 - Useful commands: `/gsc sim`, `/gsc compare`, `/gsc effects [item]`, `/gsc weights`, `/gsc learned`, `/gsc weekly`, `/gsc slack <n>`, `/gsc resetweek`.
 
 ## Status
-- **v0.6.14** (2026-12-30). Offline tests pass. Trinket rules and proc fixes, Marl gamble note, hero talent refresh.
+- **v0.6.15** (2026-12-30). Offline tests pass. Trinket sims and rankings.
+- v0.6.14: trinket rules and proc fixes, Marl gamble note, hero talent refresh.
 - v0.6.13: Sam confirmed the Stats page looks right and saves in game; not much else since v0.6.3 is confirmed. Stats page (`UI:LayoutStats`, `UI.stat` is the unsaved working copy), `S.Dropdown` / `S.OpenMenu`, recommended hero talents. Sam approved a mockup first: https://claude.ai/artifact/64dmsxDn4n8DCtGfzsaLPq
 - v0.6.12: own stat orders and targets, community orders per hero talent (`StatData.lua`), My builds, weapon DPS (`WEAPON_AP`), weekly update task.
 - v0.6.11: Sam's Coffer Key rule: `KeysWorthIt`/`KeyTier` (`D.keys.minTier` = 8) gate every key suggestion, `NO_KEY` and `DelveWhy` are the steps on lower tiers, `ClearedDelve` lets a tier finished this week count, `AddWeeklyDelve` gives a Delve weekly a task when nothing else does.
@@ -119,8 +127,9 @@ Sixths Scout Helper uploads the saved file (`GearScout.lua`) to the Cloudflare D
 
 ## Next up
 Each of these needs Sam's OK first.
-1. **Confirm v0.6.4 to v0.6.14 in game.** Read Sam's log first: the `season` line shows what the game reported.
+1. **Confirm v0.6.4 to v0.6.15 in game.** Read Sam's log first: the `season` line shows what the game reported.
    - Stats page: layout, dropdown lists (position, closing) and typing amounts in the real client, the hero talent shown is right, and it changes when you swap hero talents.
+   - Trinkets: tooltips show sims per build with the right names, and Best gear settles after one Equip all.
    - Weapon DPS: `/gsc sim` on an Agility or Strength character shows "weapon dps" in the reasons and sensible percentages. The `ITEM_MOD_DAMAGE_PER_SECOND_SHORT` key is untested in game.
    - Tooltips show one line per ticked build; an off-spec build on a class with two main stats (druid, paladin, shaman, monk) may misread items that switch main stat.
    - Delves on a character under item level 283: no key task, "Save your Coffer Keys" note, vault Delves say non-bountiful, and the tracker shows DON'T USE YOUR KEY.

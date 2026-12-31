@@ -134,7 +134,8 @@ local function mk(name, loc, classID, subID, ilvl, stats, extra)
   ITEMS[id] = t
   return "|cnIQ4:|Hitem:" .. id .. "::::::|h[" .. name .. "]|h|r", t
 end
-local function itemOf(link) return ITEMS[tonumber(link:match("item:(%d+)"))] end
+local BYLINK = {} -- several items with one item ID (different item levels)
+local function itemOf(link) return BYLINK[link] or ITEMS[tonumber(link:match("item:(%d+)"))] end
 local function stats(int, crit, haste, mast, vers)
   return { ITEM_MOD_INTELLECT_SHORT = int, ITEM_MOD_CRIT_RATING_SHORT = crit, ITEM_MOD_HASTE_RATING_SHORT = haste,
     ITEM_MOD_MASTERY_RATING_SHORT = mast, ITEM_MOD_VERSATILITY = vers }
@@ -1498,6 +1499,71 @@ do
   ok(table.concat(t, "\n"):find("Old Rock %(292%) or New Rock %(295%)   about equal, keeping yours"), "planner shows the tie")
   UI.frame:Hide(); GS.db.simProfile = "auto"
   ns.EffectData = savedData
+  for p = 1, 17 do equipped[p] = keep[p] end
+  clearBags(); Sim:Invalidate()
+end
+
+-- trinket sims and guide rankings ------------------------------------------------------------------
+do
+  UI.frame:Hide(); curSpec = 1; Sim.trinketRule = nil
+  local keep = {}
+  for p = 1, 17 do keep[p] = equipped[p]; equipped[p] = nil end
+  clearBags()
+  ns.TrinketData = { updated = "2026-01-01", pvp = { ["Insignia of Alacrity"] = 9005 }, specs = { [1467] = { date = "2026-01-01",
+    st = "9001:292=5.60,341=8.10;9002:292=4.60,341=7.90;9003:292=5.90,341=8.40;9005:315=6.40", aoe = "9001:292=5.70,341=8.10;9002:292=3.90,341=7.00;9003:292=4.00,341=6.00" } } }
+  ns.TrinketTiers = { updated = "2026-01-01", specs = { [1468] = { src = "https://www.icy-veins.com/x", st = { S = { 9003 }, A = { 9001 }, B = { 9002, 9004 } } } } }
+  load("Trinkets.lua")
+  local function tr(name, il, id, lines, int) local l, t = mk(name, "INVTYPE_TRINKET", 4, 0, il, stats(int or 121, 0, 0, 0, 0), { lines = lines or { "Equip: Something the reader can't value." } }); local u = t.id; ITEMS[u] = nil; t.id = id; l = l:gsub("item:%d+::", "item:" .. id .. ":" .. u .. ":"); BYLINK[l] = t; return l end
+  local core, relic, third = tr("Core", 292, 9001), tr("Relic", 292, 9002), tr("Third", 292, 9003)
+  equip(1, mk("Sim Helm", "INVTYPE_HEAD", 4, 3, 300, stats(2500, 500, 500, 500, 500)))
+  local function best(spec, prof) Sim:Invalidate(); local r = Sim:BestGear(spec or 1467, prof or "st"); local by = {}; for _, s in ipairs(r.swaps) do by[s.to or "?"] = s end return by, r end
+  equip(13, core); equip(14, relic); bag(third)
+  local by, r = best()
+  ok(by[third] and not by[third].check and by[third].slot == 14 and near(by[third].pct, 1.3, 0.01), "sims: replaces the weaker trinket, even one the tooltip reader can't value")
+  ok(by[third].why:find("worth %+5.9%%, yours %+4.6%%"), "says why: " .. by[third].why); ok(near(r.total, 1.3, 0.15), "total agrees with the sims: " .. r.total)
+  by = best(1467, "aoe"); ok(by[third] and by[third].tie or not by[third], "dungeons use their own sims")
+  Sim:Invalidate(); local tl = tip(third)
+  ok(tl[2][1]:find("Devastation raid: %+1.3%% vs Relic") and tl[3][1]:find("dungeons: about equal to Relic") and tl[4][1]:find("Bloodmallet sims, 2026%-01%-01"), "tooltip: " .. tl[2][1] .. " /" .. tl[3][1])
+  tl = tip(core); ok(tl[2][1]:find("%+5.6%% over an empty slot"), "worn trinket shows its own worth")
+  equip(14, third); clearBags(); bag(relic); by, r = best(); ok(next(by) == nil and near(r.total, 0), "settles: nothing back")
+  -- item levels: a higher copy of the weaker trinket
+  clearBags(); local relicHi = tr("Relic", 341, 9002); bag(relicHi); by = best(); ok(by[relicHi] and near(by[relicHi].pct, 7.9 - 5.6, 0.01), "item level counts")
+  -- no sim: listed, never equipped, never replaces a simmed one
+  clearBags(); local mystery = tr("Mystery", 320, 9099); bag(mystery); by, r = best()
+  ok(by[mystery] and by[mystery].check and by[mystery].blocked and near(r.total, 0) and by[mystery].reason:find("no sim or ranking"), "no sim: only listed")
+  ok(tip(mystery)[2][1]:find("no sim for this one"), "tooltip says so")
+  equip(13, tr("Mystery", 279, 9099)); clearBags(); bag(core); by = best(); ok(by[core] and not by[core].check and by[core].why:find("no sim for yours"), "a simmed one 13 levels up replaces an unknown") 
+  -- PvP: only with a sim, at its own item level
+  equip(13, core); equip(14, relic); clearBags(); local ins = tr("Venomous Aspirant's Insignia of Alacrity", 259, 9050); bag(ins); by = best(); ok(not by[ins] or by[ins].check, "a 259 Insignia doesn't beat them")
+  ins = tr("Venomous Aspirant's Insignia of Alacrity", 315, 9050); clearBags(); bag(ins); by = best(); ok(by[ins] and near(by[ins].pct, 6.4 - 4.6, 0.01), "a 315 one does, because the sims say so")
+  clearBags(); local other = tr("Venomous Gladiator's Rock", 330, 9051); bag(other); by = best(); ok(not by[other], "PvP trinkets without a sim still never")
+  -- guide rankings
+  equip(13, core); equip(14, relic); clearBags(); bag(third); by = best(1468); ok(by[third] and not by[third].check and by[third].slot == 14 and by[third].why:find("S tier, yours is B"), "ranking: higher tier at the same level wins: " .. tostring(by[third] and by[third].why))
+  local low = tr("Third", 280, 9003); clearBags(); bag(low); by = best(1468); ok(by[low] and by[low].check and by[low].blocked and by[low].reason:find("lower item level"), "higher tier but lower level: your call")
+  local four = tr("Four", 295, 9004); clearBags(); bag(four); by = best(1468); ok(by[four] and by[four].tie, "same tier, close level: about equal")
+  local O = ns.Orders; O:Track(1467, "st", true); O:Track(1468, "aoe", true); clearBags(); bag(third); Sim:Invalidate(); tl = tip(third)
+  ok(tl[2][1]:find("Devastation raid: %+1.3%%") and tl[3][1]:find("Preservation dungeons: S tier %(Relic: B%)") and tl[4][1]:find("Icy Veins ranking"), "one line per build: " .. tl[3][1])
+  O:Track(1467, "st", false); O:Track(1468, "aoe", false)
+  -- crest advice for a trinket uses the sims
+  Sim:Invalidate(); GS.db.simProfile = "st"; ok(near(Sim:UpgradeDelta(13, 292, 305), (8.1 - 5.6) * 13 / 49, 0.12), "upgrading a trinket: " .. Sim:UpgradeDelta(13, 292, 305))
+  -- random pools settle in one Equip all, for sims and rankings
+  local seed = 5
+  local function rnd(a, b) seed = (seed * 16807) % 2147483647; return a + seed % (b - a + 1) end
+  for case = 1, 30 do
+    local spec = case % 2 == 0 and 1467 or 1468
+    clearBags(); equip(13, nil); equip(14, nil)
+    local ids, pool = { 9001, 9002, 9003, 9004, 9099, 9098, 9050 }, {}
+    for i, id in ipairs(ids) do pool[i] = tr(id == 9050 and "Venomous Aspirant's Insignia of Alacrity" or "P" .. id, rnd(270, 330), id, rnd(1, 2) == 1 and {} or nil, rnd(80, 200)) end
+    for i = #pool, 2, -1 do local j = rnd(1, i); pool[i], pool[j] = pool[j], pool[i] end
+    equip(13, pool[1]); equip(14, pool[2]); for i = 3, 7 do bag(pool[i]) end
+    local _, r1 = best(spec)
+    for _, sw in ipairs(r1.swaps) do if not sw.check then local old = equipped[sw.slot]; for s = 1, 8 do if bags[0][s] == sw.to then bags[0][s] = old end end; equipped[sw.slot] = sw.to end end
+    local _, r2 = best(spec); local left = 0
+    for _, sw in ipairs(r2.swaps) do if not sw.check then left = left + 1 end end
+    ok(left == 0, "rated pool " .. case .. " settles in one go")
+  end
+  UI.frame:Show(); GS.db.simProfile = "st"; UI:Refresh(); UI.frame:Hide(); GS.db.simProfile = "auto"
+  ns.TrinketData, ns.TrinketTiers, ns.Trinkets = nil, nil, nil
   for p = 1, 17 do equipped[p] = keep[p] end
   clearBags(); Sim:Invalidate()
 end

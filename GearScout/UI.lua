@@ -1544,7 +1544,7 @@ function UI:LayoutBestGear()
         self:Text(line, "r12", C.dim, 16, 2)
       elseif sw.tie or sw.rough then
         line = fmt("%s: %s (%s) or %s (%s)   %s", sw.slotName or "?", tostring(sw.fromName or "?"):sub(1, 24), tostring(sw.fromIlvl or "?"),
-          tostring(sw.name or "?"):sub(1, 24), tostring(sw.toIlvl or "?"), sw.tie and "about equal, keeping yours" or (sw.reason .. ", check yourself"))
+          tostring(sw.name or "?"):sub(1, 24), tostring(sw.toIlvl or "?"), sw.tie and "about equal, keeping yours" or (sw.reason .. (sw.blocked and "" or ", check yourself")))
         self:Text(line, "r12", C.dim, 16, 2)
       elseif sw.check then
         line = fmt("%s: %s %s > %s %s   " .. (sw.blocked and "check yourself" or "special effect, check yourself") .. "%s", sw.slotName or "?",
@@ -1590,7 +1590,7 @@ function UI:LayoutBestGear()
   if ps ~= specID or pp ~= profile then
     self:Note("The weekly plan and crest advice below follow " .. Sim:SpecName(ps) .. ", " .. Sim:ProfileLabel(pp) .. ".")
   end
-  self:Note("An estimate from stat weights, not a full sim. ~ marks values that include estimated special effects (hover for assumptions); effects that can't be read are marked check yourself. Trinkets within 1% count as equal, and one that only wins on a guessed effect is left to you unless you tick the box above.")
+  self:Note("An estimate from stat weights, not a full sim. ~ marks values that include estimated special effects (hover for assumptions); effects that can't be read are marked check yourself. Trinkets use Bloodmallet sims or guide rankings where there are any; within 1% counts as equal and yours stays.")
   self.y = self.y + 6
 end
 

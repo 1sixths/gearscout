@@ -620,6 +620,7 @@ local function NewItem(link, bag, bslot, pos0, order)
     ilvl = info.ilvl or 0, stc = {} }
 end
 
+local Rated, Value -- trinket ratings and loadout value, defined below
 local function StOf(it, primKey)
   local scale = it.scale
   local c = (not scale) and it.stc[primKey]
@@ -642,7 +643,7 @@ end
 -- Estimated special-effect value of an item for a context: { s = { prim, crit, haste, mastery, vers }, extra, reasons, conf }
 local function FxOf(it, ctx)
   local an = it.info.fx
-  if not an then return nil end
+  if not an or (ctx.simmed and it.info.equipLoc == "INVTYPE_TRINKET") then return nil end
   local c = ctx.fx[it.info]
   if c ~= nil then return c or nil end
   local est
@@ -799,8 +800,15 @@ local function GetCtx(specID, profile, variant)
     tg = TITANS_GRIP[specID] and true or false,
     role = sp.role or (data and data.role) or "DAMAGER",
     avgIlvl = AvgIlvl(),
-    fx = {},
+    fx = {}, rated = {},
   }
+  ctx.ratesTrinkets = ns.Trinkets and Sim.trinketRule ~= false and ns.Trinkets:Kind(specID, profile) ~= nil or false
+  ctx.simmed = ns.Trinkets and ns.Trinkets:Kind(specID, profile) == "sim" or false
+  do -- your weighted stats now, to turn sim percentages into the same scale
+    local mh, oh = eq[16] and StOf(eq[16], sp.primKey).dps or 0, eq[17] and StOf(eq[17], sp.primKey).dps or 0
+    ctx.vb = Value(ctx, { prim = base.prim, crit = base.crit, haste = base.haste, mastery = base.mastery, vers = base.vers,
+      mh = mh, oh = oh })
+  end
   cache.ctx[key] = ctx
   return ctx
 end
@@ -842,7 +850,7 @@ local function WeaponAP(mh, oh)
   return (mh or 0) * WEAPON_AP
 end
 
-local function Value(ctx, tot)
+function Value(ctx, tot)
   local w, tgt = ctx.w, ctx.tgt
   local v = w.primary * tot.prim
   if ctx.wdps and (tot.mh or tot.oh) then v = v + w.primary * WeaponAP(tot.mh, tot.oh) end
@@ -862,6 +870,20 @@ local function Value(ctx, tot)
   return v
 end
 
+-- Sim or guide rating of a trinket for this spec + content (nil when there is none).
+function Rated(ctx, it)
+  if not it or it.info.equipLoc ~= "INVTYPE_TRINKET" or not ns.Trinkets then return nil end
+  local il = it.ilvl or 0
+  if it.scale then il = il + math.log(it.scale) / math.log(ILVL_GROWTH) end
+  local key = it.link .. "@" .. floor(il * 10 + 0.5)
+  local r = ctx.rated[key]
+  if r == nil then
+    r = ns.Trinkets:Rate(it.info.itemID, it.info.name, il, ctx.specID, ctx.profile) or false
+    ctx.rated[key] = r
+  end
+  return r or nil, il
+end
+
 -- Per-item contribution (base stats + estimated special effect), cached per context.
 local function NoFx(it)
   local c = {}
@@ -877,7 +899,17 @@ local function Contrib(ctx, it)
   local s = StOf(it, ctx.primKey)
   local c = { prim = s.prim, crit = s.crit, haste = s.haste, mastery = s.mastery, vers = s.vers, extra = 0, dps = s.dps or 0,
     fcrit = 0, fhaste = 0, fmastery = 0, fvers = 0 }
-  if it.info.fx and not it.nofx then
+  -- simmed specs: a trinket is worth what the sims say. Its stats still count (targets, totals), so only the
+  -- difference is added. One without a sim stands in as an average trinket.
+  local r, il = nil, nil
+  if ctx.simmed and it.info.equipLoc == "INVTYPE_TRINKET" then
+    r, il = Rated(ctx, it)
+    local w = ctx.w
+    local own = w.primary * c.prim
+    for _, k in ipairs(ST) do own = own + w[k] * c[k] end
+    local pct = r and r.pct or ns.Trinkets:Average(il, ctx.specID, ctx.profile) or 0
+    c.extra = pct - (ctx.vb > 0 and own / ctx.vb * 100 * DAMP or 0)
+  elseif it.info.fx and not it.nofx then
     local fx = FxOf(it, ctx)
     if fx then
       local f = scale or 1
@@ -975,8 +1007,8 @@ local function IsPvP(info)
   local n = tostring(info.name or "")
   return n:find("Gladiator's", 1, true) or n:find("Combatant's", 1, true) or n:find("Aspirant's", 1, true)
 end
--- PvP trinkets are never suggested for raid or dungeons (a worn one can still be replaced).
-local function PvPTrinket(it) return it.info.equipLoc == "INVTYPE_TRINKET" and not it.pos0 and IsPvP(it.info) and true or false end
+-- PvP trinkets without a sim are never suggested for raid or dungeons (a worn one can still be replaced).
+local function PvPTrinket(it, ctx) return not (ctx and Rated(ctx, it)) and it.info.equipLoc == "INVTYPE_TRINKET" and not it.pos0 and IsPvP(it.info) and true or false end
 
 local function SearchPositions(it, ctx)
   local loc = it.info.equipLoc
@@ -1011,7 +1043,7 @@ local function MarkLocks(ctx, eq, items)
     if e.info.check then
       local st, other = e.info.stats or {}, false
       for _, k in ipairs(PRIMS) do if k ~= ctx.primKey and (st[k] or 0) > 0 then other = true end end
-      e.open = other and (st[ctx.primKey] or 0) == 0
+      e.open = other and (st[ctx.primKey] or 0) == 0 or (ctx.ratesTrinkets and e.info.equipLoc == "INVTYPE_TRINKET") or false -- PickTrinkets decides
       if not e.open and e.info.equipLoc ~= "INVTYPE_TRINKET" then
         for _, it in ipairs(items or {}) do
           if it ~= e and not it.info.pending and (it.ilvl or 0) >= (e.ilvl or 0) + OUTCLASS_ILVL then
@@ -1158,7 +1190,7 @@ function Sim:UpgradeDelta(invSlot, fromIlvl, toIlvl, profile)
   local ctx = GetCtx(sid, profile)
   local eq = Equipped()
   local it = eq[invSlot]
-  if not ctx or not it or it.info.check then return 0 end
+  if not ctx or not it or (it.info.check and not Rated(ctx, it)) then return 0 end
   fromIlvl = tonumber(fromIlvl) or it.ilvl
   toIlvl = tonumber(toIlvl)
   if not toIlvl or toIlvl == fromIlvl then return 0 end
@@ -1193,6 +1225,7 @@ local function Lin(ctx, it, push)
 end
 
 local function SlotLocked(eq, pos)
+  if Sim.trinketRule ~= false and (pos == 13 or pos == 14) then return true end -- picked by PickTrinkets
   return Locks(eq[pos])
 end
 
@@ -1209,12 +1242,15 @@ local function BuildPool(ctx, eq, bags)
       pool[#pool + 1] = it
     end
   end
+  ctx.trinkets = {}
   for _, p in ipairs(POS_ORDER) do
     local e = eq[p]
-    if e and not Locks(e) then add(e) end
+    if e and not Locks(e) and not (Sim.trinketRule ~= false and (p == 13 or p == 14)) then add(e) end
   end
   for _, it in ipairs(bags.all) do
-    if not it.info.pending and not PvPTrinket(it) then add(it) end
+    if not it.info.pending and not PvPTrinket(it, ctx) then
+      if Sim.trinketRule ~= false and it.info.equipLoc == "INVTYPE_TRINKET" then ctx.trinkets[#ctx.trinkets + 1] = it else add(it) end
+    end
   end
   -- a start-independent estimate of your total weighted stats, to turn "% of output" effects into stat units
   ctx.v0 = nil
@@ -1459,46 +1495,93 @@ local function Starts(S)
   return starts
 end
 
--- Trinkets are mostly their effects, and an effect read from a tooltip is a rough guess. A worn trinket is only
--- replaced when the slot was empty, it's a PvP trinket, it's a better copy of the same one, the new one is 13+ item
--- levels higher, or it wins by 1% or more even with its own effect counted as nothing. Anything else is listed for
--- the player to judge, never counted or equipped.
+-- Trinkets are chosen after everything else, by the best source for the spec:
+--   sims (Bloodmallet): 1% or more better wins, closer is a tie and the worn one stays;
+--   guide ranking: a higher tier at the same item level or above wins;
+--   neither: a rough guess from the tooltip. It only wins by 1%+ with the new effect counted as nothing.
+-- When only one of the two is rated, a rated one 13+ item levels higher wins; the rest is listed for the player.
+-- Empty slots, worn PvP trinkets and better copies of the same trinket are always filled or replaced.
 local TRINKET_TIE = 1.0
 Sim.TRINKET_TIE = TRINKET_TIE
-local function TrinketVerdict(new, old, gain, plainGain)
-  if gain <= 0 then return "worse" end
-  if not old or IsPvP(old.info) or (new.info.itemID and new.info.itemID == old.info.itemID) then return "swap" end
-  if (new.ilvl or 0) >= (old.ilvl or 0) + OUTCLASS_ILVL then return "swap" end
-  if gain < TRINKET_TIE then return "tie" end
-  if new.info.fx and plainGain < TRINKET_TIE then return "rough" end
-  return "swap"
+
+-- "swap" | "tie" | "rough" | "mixed" | "lower" | "worse", and the gain in % when there is one
+local function TrinketVerdict(ctx, new, old, gain, plainGain)
+  local rn, ro = Rated(ctx, new), old and Rated(ctx, old)
+  local up = (new.ilvl or 0) - (old and old.ilvl or 0)
+  if not old then return "swap", rn and rn.pct or gain end
+  if new.info.itemID and new.info.itemID == old.info.itemID then return up > 0 and "swap" or "worse", gain end
+  if rn and ro and rn.pct then
+    local d = rn.pct - ro.pct
+    if d >= TRINKET_TIE then return "swap", d end
+    return d > 0 and "tie" or "worse", d
+  end
+  if IsPvP(old.info) and not (ro and not rn) then return (rn or gain > 0) and "swap" or "worse", gain end
+  if rn and ro then
+    if rn.rank > ro.rank and up >= 0 then return "swap", gain end
+    if rn.rank == ro.rank then return up >= OUTCLASS_ILVL and "swap" or up > 0 and "tie" or "worse", gain end
+    return rn.rank > ro.rank and "lower" or "worse", gain
+  end
+  if rn or ro then
+    if rn and up >= OUTCLASS_ILVL then return "swap", gain end
+    return (rn or up > 0) and "mixed" or "worse", gain
+  end
+  if gain <= 0 then return "worse", gain end
+  if up >= OUTCLASS_ILVL then return "swap", gain end
+  if gain < TRINKET_TIE then return "tie", gain end
+  if new.info.fx and plainGain < TRINKET_TIE then return "rough", gain end
+  return "swap", gain
 end
 
-local function HoldTrinkets(S, L)
+-- which of two possible trinket moves comes first: rated ones, the bigger step up in tier, the bigger gain
+local function Ahead(a, b)
+  if a.rated ~= b.rated then return a.rated > b.rated end
+  if a.step ~= b.step then return a.step > b.step end
+  if math.abs(a.gain - b.gain) > 1e-9 then return a.gain > b.gain end
+  return tostring(a.it.link) < tostring(b.it.link)
+end
+
+local function PickTrinkets(S, L)
   local ctx, eq, score = S.ctx, S.eq, S.score
   S.held = {}
   if Sim.trinketRule == false then return L end -- tests of the search itself switch the rule off
-  for _ = 1, 2 do
-    local worst
+  local cands = S.trinkets
+  for _ = 1, 6 do
+    local best
+    S.held = {}
     for _, pos in ipairs({ 13, 14 }) do
-      local new, old = L[pos], eq[pos]
-      if new and old and new ~= old and L[13] ~= old and L[14] ~= old then
-        local keep, plain = Copy(L), Copy(L)
-        keep[pos], plain[pos] = old, NoFx(new)
-        if Valid(keep, ctx) then
-          local base = score(Eval(ctx, keep))
-          local gain, plainGain = score(Eval(ctx, L)) - base, score(Eval(ctx, plain)) - base
-          local v = TrinketVerdict(new, old, gain, plainGain)
-          if v ~= "swap" and (not worst or gain < worst.gain) then
-            worst = { pos = pos, it = new, gain = gain, verdict = v, L = keep }
+      local old = L[pos]
+      if not Locks(old) then
+        for _, it in ipairs(cands) do
+          -- an effect nobody can value is only worth mentioning next to a rated trinket
+          local blind = it.info.check and not Rated(ctx, it) and not (old and Rated(ctx, old))
+          if it ~= L[13] and it ~= L[14] and not blind then
+            local Ln, Lp = Copy(L), Copy(L)
+            Ln[pos], Lp[pos] = it, NoFx(it)
+            if Valid(Ln, ctx) then
+              local base = score(Eval(ctx, L))
+              local v, gain = TrinketVerdict(ctx, it, old, score(Eval(ctx, Ln)) - base, score(Eval(ctx, Lp)) - base)
+              local m = { pos = pos, it = it, gain = gain, verdict = v, L = Ln, rated = Rated(ctx, it) and 1 or 0, step = 0 }
+              local rn, ro = Rated(ctx, it), old and Rated(ctx, old)
+              if rn and rn.rank then m.step = rn.rank - (ro and ro.rank or 0) end
+              if v == "swap" then
+                if not best or Ahead(m, best) then best = m end
+              elseif v ~= "worse" and (not S.held[pos] or Ahead(m, S.held[pos])) then
+                S.held[pos] = m
+              end
+            end
           end
         end
       end
     end
-    if not worst then break end
-    L = worst.L
-    S.held[worst.pos] = worst
+    if not best then break end
+    L = best.L
   end
+  -- one trinket is listed for one slot only
+  local a, b = S.held[13], S.held[14]
+  if a and b and a.it == b.it then S.held[a.gain >= b.gain and 14 or 13] = nil end
+  for _, pos in ipairs({ 13, 14 }) do if L[pos] ~= eq[pos] then S.held[pos] = nil end end
+  -- keep a worn trinket in the slot it is in
+  if L[13] and L[14] and (L[13] == eq[14] or L[14] == eq[13]) then L = Copy(L); L[13], L[14] = L[14], L[13] end
   return L
 end
 
@@ -1513,7 +1596,7 @@ local function Optimize(ctx, eq, bags)
   if vo <= 0 then vo = 1 end
   local k = 100 * DAMP / vo
   local function score(t, tr) return Value(ctx, t) * k + SetBonus(ctx, tr) + (t.extra or 0) end
-  local S = { ctx = ctx, eq = eq, pool = pool, posCands = posCands, lin = lin, pushCands = pushCands, score = score, tot0 = tot0, tier0 = tier0,
+  local S = { ctx = ctx, eq = eq, pool = pool, posCands = posCands, lin = lin, pushCands = pushCands, score = score, trinkets = ctx.trinkets, tot0 = tot0, tier0 = tier0,
     score0 = score(tot0, tier0) }
 
   local starts = { Copy(eq) }
@@ -1566,7 +1649,7 @@ local function Optimize(ctx, eq, bags)
     end
   end
 
-  L = HoldTrinkets(S, L)
+  L = PickTrinkets(S, L)
   S.L = L
   S.total = score(Eval(ctx, L)) - S.score0
   return S
@@ -1701,7 +1784,7 @@ function Sim:BestGear(specID, profile, opts)
       if fin then
         local e = SwapEntry(pos, fin, orig)
         e.check = false
-        if fin.info.check then e.baseOnly = true end
+        if fin.info.check and not Rated(ctx, fin) then e.baseOnly = true end
         if fin.pos0 then e.fromSlot = fin.pos0; e.bag, e.bagSlot = nil, nil end
         e.why = WhyText(ctx, fin, orig, tier0, tierFinal, L)
         swaps[#swaps + 1] = e
@@ -1739,6 +1822,19 @@ function Sim:BestGear(specID, profile, opts)
           local Ls = L[e.slot] and Apply(L0, L[e.slot], e.slot, ctx)
           e.pct = Ls and PctOf(Ls) or 0
         end
+      end
+    end
+  end
+
+  -- trinkets: say what the choice rests on
+  for _, e in ipairs(swaps) do
+    if (e.slot == 13 or e.slot == 14) and L[e.slot] and Sim.trinketRule ~= false then
+      local rn, ro = Rated(ctx, L[e.slot]), Rated(ctx, eq[e.slot])
+      if rn and rn.pct then
+        e.why = fmt("sims: worth %+.1f%%", rn.pct) .. (ro and fmt(", yours %+.1f%%", ro.pct) or eq[e.slot] and ", no sim for yours" or "")
+        if ro then e.pct = rn.pct - ro.pct else e.estimate, e.estimateReasons = true, { "no sim for the trinket you wear" } end
+      elseif rn then
+        e.why = rn.tier .. " tier" .. (ro and (", yours is " .. ro.tier) or eq[e.slot] and ", yours isn't ranked" or "") .. " (" .. tostring(ns.Trinkets:Source(specID, profile)) .. ")"
       end
     end
   end
@@ -1785,12 +1881,19 @@ function Sim:BestGear(specID, profile, opts)
   -- trinkets that looked better on paper but are too close, or rest on a guessed effect
   for _, pos in ipairs({ 13, 14 }) do
     local h = D.held[pos]
-    if h and h.verdict ~= "worse" and h.gain > 0.05 and not byPos[pos] then
+    if h and h.verdict ~= "worse" and (h.gain > 0.05 or h.step ~= 0 or h.verdict == "mixed" or h.verdict == "lower"
+      or (h.verdict == "tie" and not ctx.simmed and Rated(ctx, h.it))) and not byPos[pos] then
       local e = SwapEntry(pos, h.it, eq[pos])
       e.check, e.pct = true, nil
-      e.blocked = h.verdict == "tie" or nil
-      e.tie, e.rough = h.verdict == "tie" or nil, h.verdict == "rough" and h.gain or nil
-      e.reason = e.tie and "about equal, keeping yours" or fmt("rough guess %+.1f%%", h.gain)
+      local rn, ro = Rated(ctx, h.it), Rated(ctx, eq[pos])
+      e.tie = h.verdict == "tie" or nil
+      e.blocked = h.verdict ~= "rough" or nil
+      e.rough = not e.tie and true or nil
+      if e.tie then e.reason = "about equal, keeping yours"
+      elseif h.verdict == "rough" then e.reason = fmt("rough guess %+.1f%%", h.gain)
+      elseif h.verdict == "lower" then e.reason = rn.tier .. " tier but lower item level; yours is " .. ro.tier
+      elseif rn then e.reason = (rn.pct and fmt("sims: worth %+.1f%%", rn.pct) or rn.tier .. " tier") .. ", nothing on yours"
+      else e.reason = "no sim or ranking for this one" end
       swaps[#swaps + 1] = e
       byPos[pos] = e
     end
@@ -1799,8 +1902,10 @@ function Sim:BestGear(specID, profile, opts)
   -- special-effect items that could not be valued and did not win on base stats: listed, never counted
   local chosen = {}
   for _, it in pairs(L) do chosen[it] = true end
+  local listed = {}
+  for _, h in pairs(D.held) do listed[h.it] = true end
   for _, it in ipairs(bags.checks) do
-    if not chosen[it] and not PvPTrinket(it) then
+    if not chosen[it] and not listed[it] and not PvPTrinket(it, ctx) and not Rated(ctx, it) then
       local pos, low
       for _, p in ipairs(Positions(it, ctx)) do
         if not byPos[p] then
@@ -1825,7 +1930,7 @@ function Sim:BestGear(specID, profile, opts)
     if Locks(e) and not byPos[pos] then
       local best
       for _, it in ipairs(bags.all) do
-        if not it.info.check and not it.info.pending and not chosen[it] and not PvPTrinket(it) and PosOK(it, pos, ctx)
+        if not it.info.check and not it.info.pending and not chosen[it] and not PvPTrinket(it, ctx) and PosOK(it, pos, ctx)
           and (it.ilvl or 0) > (e.ilvl or 0) and (not best or it.ilvl > best.ilvl) then best = it end
       end
       if best then
@@ -2367,10 +2472,72 @@ local function EquippedLine(link)
   return { txt .. ")", 0.45, 0.9, 0.45 }, true
 end
 
+-- What a trinket is worth next to the ones you wear, for one spec + content: text, "up"
+local function TrinketTip(link, specID, prof)
+  local ctx = GetCtx(specID, prof)
+  local it = NewItem(link, nil, nil, nil, 1)
+  if not ctx or not it then return nil end
+  local r = Rated(ctx, it)
+  local eq, worn, best = Equipped(), {}, nil
+  for _, p in ipairs({ 13, 14 }) do
+    local e = eq[p]
+    local ro = e and Rated(ctx, e)
+    if e then worn[#worn + 1] = { e = e, r = ro } end
+    if r and ro and (not best or (ro.pct or ro.rank) < (best.r.pct or best.r.rank)) then best = { e = e, r = ro } end
+  end
+  if not r then return IsPvP(it.info) and "PvP trinket, not rated" or (ctx.simmed and "no sim for this one" or "not ranked"), false end
+  local wearing = false
+  for _, w in ipairs(worn) do if w.e.link == link then wearing = true end end
+  if r.pct then
+    local own = fmt("%s%.1f%%", r.far and "about +" or "+", r.pct)
+    if wearing then return own .. " over an empty slot", false end
+    if not best then return own .. " over an empty slot" .. (#worn > 0 and ", no sim for yours" or ""), false end
+    local d = r.pct - best.r.pct
+    local than = tostring(best.e.info.name or "yours")
+    if math.abs(d) < TRINKET_TIE and best.e.info.itemID ~= it.info.itemID then return "about equal to " .. than, false end
+    return fmt("%+.1f%% vs %s", d, than), d > 0
+  end
+  if wearing or not best then return r.tier .. " tier", false end
+  return fmt("%s tier (%s: %s)", r.tier, tostring(best.e.info.name or "yours"), best.r.tier), r.rank > best.r.rank and it.ilvl >= best.e.ilvl
+end
+
+-- Trinket lines for your builds (or raid and dungeons), when any of them has sims or a ranking.
+local function TrinketLines(link)
+  local T, cur = ns.Trinkets, CurrentSpecID()
+  if not T or not cur or Sim.trinketRule == false then return nil end
+  local list = ns.Orders and ns.Orders:Tracked() or {}
+  if #list == 0 then list = { { specID = cur, prof = "st" }, { specID = cur, prof = "aoe" } } end
+  local more, srcs, seen, any = {}, {}, {}, false
+  for _, b in ipairs(list) do
+    if SpecInfoByID(b.specID) then
+      local text, up
+      if T:Kind(b.specID, b.prof) then
+        any = true
+        text, up = TrinketTip(link, b.specID, b.prof)
+        local src = T:Source(b.specID, b.prof)
+        if src and not seen[src] then seen[src] = true; srcs[#srcs + 1] = src end
+      else
+        text = "no sims or ranking"
+      end
+      if text then
+        more[#more + 1] = { fmt("  %s %s: %s", Sim:SpecName(b.specID), PROFILE_LABEL[b.prof], text), up and 0.45 or 0.6,
+          up and 0.9 or 0.6, up and 0.45 or 0.6 }
+      end
+    end
+  end
+  if not any or #more == 0 then return nil end
+  return { "GearScout", 1, 0.82, 0, more = more, note = { table.concat(srcs, "; "), 0.5, 0.5, 0.5 } }
+end
+
 local function TipFor(link)
   local key = link
   local c = cache.tip[key]
   if c ~= nil then return c or nil end
+  local ti = ItemInfo(link)
+  if ti and ti.equipLoc == "INVTYPE_TRINKET" and Usable(ti) then
+    local l = TrinketLines(link)
+    if l then cache.tip[key] = l; return l end
+  end
   local eqLine, isEq = EquippedLine(link)
   if isEq then
     cache.tip[key] = eqLine or false
