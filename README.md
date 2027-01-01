@@ -1,4 +1,4 @@
-# GearScout by Sixths (v0.6.15) — weekly ilvl planner for WoW Midnight
+# GearScout by Sixths (v0.6.16) — weekly ilvl planner for WoW Midnight
 
 Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Manual: copy the `GearScout` folder into `World of Warcraft/_retail_/Interface/AddOns/`, then type `/gsc`.
 
@@ -10,6 +10,14 @@ Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Ma
 - Sorts: Recommended (vault goals first, then best per hour), Time, Biggest upgrade, Upgrade/hour.
 - "Minutes I have today" + **Plan it** stars (★) the best set of tasks that fits your time.
 - Bountiful Delves (Tier 8) fold in getting a Coffer Key first when you don't have one, using the fastest shard source. Below Tier 8 it tells you to save your keys.
+
+## New in v0.6.16
+- **Talents tab.** A recommended build for each Mythic+ dungeon and each raid boss (Heroic and Mythic), for every class and spec. Also opens with `/gsc talents`.
+- On the spec you're playing, each build shows which talents to take and drop, or says it's the same as yours.
+- **Copy build** selects the import code. Press Ctrl+C, then import it from the loadout list in your talent window.
+- Save your own builds for any dungeon, boss or Delves. They show above the recommended one.
+- Recommended builds need the free [QFX Talent Data](https://www.curseforge.com/wow/addons/qfx-talent-data) addon. Thank you, QFX! Your own builds work without it.
+- This update adds files: fully restart WoW.
 
 ## New in v0.6.15
 - **Trinkets use real sims.** For 29 specs, Best gear, tooltips and crest advice use [Bloodmallet](https://bloodmallet.com)'s SimulationCraft trinket charts, by item level: one target for raid, three and five targets for dungeons. Thank you, Bloodmallet!

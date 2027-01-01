@@ -1,4 +1,4 @@
--- GearScout main window: tabbed planner (Plan / Great Vault / Gear & crests / This week).
+-- GearScout main window: tabbed planner (Plan / Great Vault / Gear & crests / Talents / This week).
 local ADDON, ns = ...
 local GS, D, S = ns.GS, ns.Data, ns.Style
 local C, F = S.C, S.F
@@ -16,9 +16,10 @@ local TABS = {
   { key = "plan",  label = "Plan" },
   { key = "vault", label = "Great Vault" },
   { key = "gear",  label = "Gear & crests" },
+  { key = "talents", label = "Talents" },
   { key = "week",  label = "This week" },
 }
-local TAB_OK = { plan = true, vault = true, gear = true, week = true }
+local TAB_OK = { plan = true, vault = true, gear = true, talents = true, week = true }
 
 -- Time slider positions: 1..12 = 15..180 minutes, 13 = Week (no limit).
 local SLIDER_STEPS, WEEK_MINS = 13, 100000
@@ -615,6 +616,7 @@ function UI:Create()
   f:SetScript("OnHide", function()
     UI:CloseSettings()
     S.CloseMenu()
+    if UI.copyBox then UI.copyBox:Hide() end
     if UI.customBox then UI.customBox:ClearFocus() end
   end)
 end
@@ -1940,12 +1942,14 @@ function UI:Refresh()
   self.emptyUndo:Hide()
   if self.simBox then self.simBox:Hide() end
   if self.statBox then self.statBox:Hide() end
+  if self.talBox then self.talBox:Hide() end
   self.y = 0
   if view == "plan" then self:LayoutPlan(d)
   elseif view == "all" then self:LayoutAll(d)
   elseif view == "vault" then self:LayoutVault(d)
   elseif view == "gear" and self.view == "stats" and ns.Orders and ns.Sim then self:LayoutStats()
   elseif view == "gear" then self:LayoutGear(d)
+  elseif view == "talents" and self.LayoutTalents then self:LayoutTalents()
   else self:LayoutWeek(d) end
   for _, p in pairs(self.pools) do HideUnused(p) end
   self.child:SetHeight(max(10, self.y))
@@ -1960,6 +1964,8 @@ function UI:Refresh()
     foot = "Locked slots show what unlocks them. Click a tip to add it to today's plan."
   elseif view == "gear" then
     foot = "Click a task for details, right-click for options."
+  elseif view == "talents" then
+    foot = "Copy a build, then import it in your talent window."
   else
     foot = (D and D.season) and tostring(D.season) or "Click a task for details, right-click for options."
   end
@@ -2053,6 +2059,9 @@ SlashCmdList.GEARSCOUT = function(msg)
     local t, src = ns.Orders:Status(id, prof, prim)
     say(where .. ": " .. t .. ". " .. src)
     UI.stat = nil
+  elseif cmd == "talents" then
+    UI:Open("talents")
+    return
   elseif cmd == "slack" then
     db.ilvlSlack = tonumber(arg)
     print("|cffffd100GearScout:|r ilvl slack " .. (db.ilvlSlack or "default"))
@@ -2080,6 +2089,7 @@ SlashCmdList.GEARSCOUT = function(msg)
     print("  /gsc sim — best gear from your bags (stat estimate)   /gsc weights — stat weights for your spec")
     print("  /gsc stats — the stat order in use   /gsc stats <order> — set yours, e.g. mastery 1200 > haste = crit > vers")
     print("  /gsc stats all <order> — for all characters of this class   /gsc stats reset")
+    print("  /gsc talents — recommended talent builds per dungeon and boss")
     print("  /gsc effects [item link] — what the estimator reads from your trinkets and weapons")
     print("  /gsc compare — Best gear's final set vs the best alternative that differs in one or two slots")
     print("  /gsc slack <n> — suggest content n ilvls below its usual level   /gsc resetweek — clear progress/skips")
