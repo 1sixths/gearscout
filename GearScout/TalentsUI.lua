@@ -16,6 +16,7 @@ local SHOW = 4 -- talents named per line before "and N more"
 local WHY = {
   missing = "Recommended builds come from QFX Talent Data, a free addon.\nInstall it from CurseForge (search for \"QFX Talent Data\"), then restart WoW. You can save your own builds below without it.",
   disabled = "QFX Talent Data is installed but turned off.\nTurn it on in the AddOns list on the character screen.",
+  module = "Part of QFX Talent Data is turned off or missing.\nTurn on all four QFX Talent Data entries in the AddOns list on the character screen.",
   version = "QFX Talent Data changed how it shares builds, so GearScout can't read this version yet.\nYour own builds still work.",
   empty = "QFX Talent Data didn't return anything. Try /reload, or update it.",
   nospec = "QFX Talent Data has no builds for this spec yet.",
@@ -309,7 +310,13 @@ local function FillEntry(e, o)
   e.tag:SetText(o.build and "Yours" or "Recommended")
   e.tag:SetColors(o.build and C.blue or C.green, o.build and C.blueBg or C.greenBg)
   At(e.tag, e, 0, 0)
-  e.from:SetText(o.build and o.build.name or (o.count and fmt("from %d top player%s", o.count, o.count == 1 and "" or "s") or ""))
+  local from = o.build and o.build.name or ""
+  if not o.build and o.count then
+    from = (o.count == o.of and fmt("%d top player%s", o.count, o.count == 1 and "" or "s"))
+      or fmt("%d of %d top players", o.count, o.of or 0)
+    if o.hero then from = o.hero .. " \194\183 " .. from end
+  end
+  e.from:SetText(from)
   e.from:SetWidth(max(40, TEXT_W - e.tag:GetWidth() - 8))
   At(e.from, e, e.tag:GetWidth() + 8, 4)
   local state, col, talents = Describe(d, o.mine, o.build)
@@ -352,7 +359,7 @@ function UI:LayoutTalents()
     b.diffs[i]:SetShown(st.mode == "raid")
     b.diffs[i]:SetSelected(st.diff == d[1])
   end
-  local builds, why = T:Builds(st.spec)
+  local builds, why = T:Builds(st.spec, st.mode == "raid" and st.diff or "mplus")
   local info
   if not st.spec then info = "Your spec hasn't loaded yet. Try again in a moment."
   elseif st.mode == "delves" then info = "No source covers Delves, so this page shows only the builds you save."
@@ -402,8 +409,8 @@ function UI:LayoutTalents()
         y = y + FillEntry(e, o) + 10
       end
       for _, own in ipairs(T:Own(st.spec, it.key)) do add({ code = own.code, build = own }) end
-      local r = st.mode ~= "delves" and builds and builds[st.mode == "raid" and (it.key .. ":" .. st.diff) or it.key]
-      if r then add({ code = r.code, count = r.count }) end
+      local r = st.mode ~= "delves" and builds and builds[it.key]
+      if r then add({ code = r.code, count = r.count, of = r.of, hero = r.hero }) end
       g.none = g.none or {}
       local none = g.none[i]
       if not none then none = S.Label(g, "r12", C.muted); g.none[i] = none end

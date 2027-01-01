@@ -1,4 +1,4 @@
-# GearScout by Sixths (v0.6.16) — weekly ilvl planner for WoW Midnight
+# GearScout by Sixths (v0.6.17) — weekly ilvl planner for WoW Midnight
 
 Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Manual: copy the `GearScout` folder into `World of Warcraft/_retail_/Interface/AddOns/`, then type `/gsc`.
 
@@ -10,6 +10,11 @@ Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Ma
 - Sorts: Recommended (vault goals first, then best per hour), Time, Biggest upgrade, Upgrade/hour.
 - "Minutes I have today" + **Plan it** stars (★) the best set of tasks that fits your time.
 - Bountiful Delves (Tier 8) fold in getting a Coffer Key first when you don't have one, using the fastest shard source. Below Tier 8 it tells you to save your keys.
+
+## New in v0.6.17
+- Best gear knows which weapons a spec needs. Protection (Paladin and Warrior) and Holy Paladin keep a one-hander and shield, Retribution and Arms keep a two-hander, and Enhancement keeps two one-handers. If you don't own the right kind, it still compares what you have.
+- Talents tab: recommended builds load again. QFX Talent Data had moved to a new format.
+- Each recommended build names its hero talents and how many of the top players use them.
 
 ## New in v0.6.16
 - **Talents tab.** A recommended build for each Mythic+ dungeon and each raid boss (Heroic and Mythic), for every class and spec. Also opens with `/gsc talents`.

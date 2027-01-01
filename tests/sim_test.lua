@@ -1379,6 +1379,31 @@ do
   r = Sim:BestGear(1467, "st"); ok(r.swaps[1] and r.swaps[1].to and r.total > 0, "dual wield: upgrades the weaker hand")
   IsPlayerSpell = oldSpell; ns.SpecData[1467].primary = prim
 
+  -- weapons a spec needs for its abilities
+  do
+    local oldClass, oldSpec = UnitClass, SPECS[1]
+    UnitClass = function() return "Paladin", "PALADIN", 2 end
+    local function str(name, loc, dps, il) local s = { ITEM_MOD_STRENGTH_SHORT = dps * 2, ITEM_MOD_HASTE_RATING_SHORT = 50, ITEM_MOD_DAMAGE_PER_SECOND_SHORT = dps }; return mk(name, loc, 2, 8, il, s) end
+    local sword, axe = str("Short Sword", "INVTYPE_WEAPON", 100, 305), str("Soul-Cleaver", "INVTYPE_2HWEAPON", 200, 321)
+    local shield = mk("Tree Shield", "INVTYPE_SHIELD", 4, 6, 305, { ITEM_MOD_STRENGTH_SHORT = 40, ITEM_MOD_HASTE_RATING_SHORT = 40 })
+    local better = str("Better Sword", "INVTYPE_WEAPON", 120, 311)
+    local function spec(id) SPECS[1] = { id, "Spec" .. id, "DAMAGER", 1 }; Sim:Invalidate() end
+    local function to(r, slot) for _, s in ipairs(r.swaps) do if s.slot == slot and not s.check then return s.removed and "removed" or s.to end end end
+    clearBags(); equip(16, sword); equip(17, shield); bag(axe); bag(better); spec(66)
+    local r = Sim:BestGear(66, "aoe")
+    ok(to(r, 16) == better and to(r, 17) == nil, "Protection keeps its shield and takes the better one-hander")
+    ok(Sim:ItemDelta(axe, "aoe") == nil and (Sim:ItemDelta(better, "aoe") or 0) > 0, "Protection: a two-hander is no upgrade")
+    spec(70); r = Sim:BestGear(70, "aoe")
+    ok(to(r, 16) == axe and to(r, 17) == "removed", "Retribution still takes the two-hander")
+    clearBags(); equip(16, axe); equip(17, nil); bag(sword); bag(shield); spec(66); r = Sim:BestGear(66, "aoe")
+    ok(to(r, 16) == sword and to(r, 17) == shield, "Protection in a two-hander is told to put the shield on")
+    clearBags(); equip(16, str("Old Axe", "INVTYPE_2HWEAPON", 150, 300)); bag(axe); spec(66); r = Sim:BestGear(66, "aoe")
+    ok(to(r, 16) == axe, "with no shield at all, the better two-hander is still advice")
+    clearBags(); equip(16, axe); bag(str("Huge Sword", "INVTYPE_WEAPON", 300, 340)); bag(shield); spec(70); r = Sim:BestGear(70, "aoe")
+    ok(to(r, 16) == nil, "Retribution never goes to sword and shield")
+    UnitClass = oldClass; SPECS[1] = oldSpec; Sim:Invalidate()
+  end
+
   -- UI: typing, saving, scope, builds
   for p = 1, 17 do equipped[p] = keep[p] end
   for k, v in pairs(br) do BASE_RATING[k] = v end

@@ -70,6 +70,14 @@ local WEAPON_AP = 6
 -- where a loadout's totals keep the part of a stat that comes from trinket procs etc. (not on your character sheet)
 local FXK = { crit = "fcrit", haste = "fhaste", mastery = "fmastery", vers = "fvers" }
 local TITANS_GRIP = { [72] = true }
+-- Weapons a spec needs for its abilities, which stat weights can't see: a shield for Shield of the Righteous, Avenger's
+-- Shield and Shield Slam; a two-hander for Retribution and Arms; two one-handers for Enhancement.
+local WEAPON_KIND = { [65] = "shield", [66] = "shield", [73] = "shield", [70] = "two", [71] = "two", [263] = "dual" }
+local KIND_OK = {
+  shield = { INVTYPE_WEAPON = true, INVTYPE_WEAPONMAINHAND = true, INVTYPE_SHIELD = true },
+  two = { INVTYPE_2HWEAPON = true },
+  dual = { INVTYPE_WEAPON = true, INVTYPE_WEAPONMAINHAND = true, INVTYPE_WEAPONOFFHAND = true },
+}
 
 ---------------------------------------------------------------------------
 -- Helpers
@@ -777,6 +785,23 @@ local function AvgIlvl()
   return v
 end
 
+-- The rule applies only when you own weapons that meet it: someone without a shield still gets advice.
+local function WeaponKind(specID)
+  local kind = WEAPON_KIND[specID]
+  if not kind then return nil end
+  local one, two, shield = 0, 0, 0
+  local function count(it)
+    local loc = it.info.equipLoc
+    if loc == "INVTYPE_SHIELD" then shield = shield + 1
+    elseif loc == "INVTYPE_2HWEAPON" then two = two + 1
+    elseif KIND_OK.dual[loc] then one = one + 1 end
+  end
+  for _, it in pairs(Equipped()) do count(it) end
+  for _, it in ipairs(BagGear().all) do count(it) end
+  local own = kind == "shield" and one > 0 and shield > 0 or kind == "two" and two > 0 or kind == "dual" and one > 1
+  return own and kind or nil
+end
+
 local function GetCtx(specID, profile, variant)
   profile = Profile2(profile)
   local key = tostring(specID) .. ":" .. profile .. (variant and (":" .. variant) or "")
@@ -798,6 +823,7 @@ local function GetCtx(specID, profile, variant)
       mastery = base.mastery - eqSum.mastery, vers = base.vers - eqSum.vers },
     dual = DualWield(specID),
     tg = TITANS_GRIP[specID] and true or false,
+    kind = WeaponKind(specID),
     role = sp.role or (data and data.role) or "DAMAGER",
     avgIlvl = AvgIlvl(),
     fx = {}, rated = {},
@@ -1014,7 +1040,9 @@ local function SearchPositions(it, ctx)
   local loc = it.info.equipLoc
   local base = LOC_POS[loc]
   if not base then return {} end
+  if ctx.kind and (base[1] == 16 or base[1] == 17) and not KIND_OK[ctx.kind][loc] then return {} end
   if loc == "INVTYPE_WEAPON" then
+    if ctx.kind == "shield" then return { 16 } end
     if ctx.dual then return { 16, 17 } end
     return { 16 }
   end
@@ -1098,6 +1126,15 @@ local function Valid(L, ctx)
     end
   end
   return true
+end
+
+-- Does the whole set have the weapons the spec needs (see WEAPON_KIND)?
+local function Fits(L, ctx)
+  if not ctx.kind then return true end
+  local mh, oh = L[16] and L[16].info.equipLoc, L[17] and L[17].info.equipLoc
+  if ctx.kind == "two" then return mh == "INVTYPE_2HWEAPON" end
+  if ctx.kind == "shield" then return KIND_OK.dual[mh or ""] and oh == "INVTYPE_SHIELD" or false end
+  return KIND_OK.dual[mh or ""] and KIND_OK.dual[oh or ""] or false
 end
 
 -- Best placement of one item into an otherwise unchanged loadout. Returns pct, pos, blocked.
@@ -1607,7 +1644,7 @@ local function Optimize(ctx, eq, bags)
     if not seen[sig] then
       seen[sig] = true
       local L = Search(S, L0)
-      if Valid(L, ctx) then
+      if Valid(L, ctx) and Fits(L, ctx) then
         local sc = score(Eval(ctx, L))
         local diff = 0
         for _, p in ipairs(ALLPOS) do if L[p] ~= eq[p] then diff = diff + 1 end end
@@ -1630,7 +1667,7 @@ local function Optimize(ctx, eq, bags)
       for _, x in pairs(L) do if x == o then inL = true; break end end
       if not inL then
         local Lr = Copy(L); Lr[pos] = o
-        if Valid(Lr, ctx) and score(Eval(ctx, Lr)) >= score(Eval(ctx, L)) - 1e-9 then L = Lr end
+        if Valid(Lr, ctx) and Fits(Lr, ctx) and score(Eval(ctx, Lr)) >= score(Eval(ctx, L)) - 1e-9 then L = Lr end
       end
     end
   end

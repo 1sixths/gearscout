@@ -251,23 +251,37 @@ local DATA = {
   [256] = { d = { [1] = SAME, [2] = CHOICE }, r = { ["91:4"] = HERO, ["91:5"] = OLDHASH, ["92:4"] = BIG } },
   [62] = { d = { [1] = ARCANE }, r = {} },
 }
-local qfx = { apiVersion = 1, active = 256, reads = 0 }
+-- API 2, as QFX 2026.12.31 ships it: load-on-demand modules, the code alone, and details in Get*Data
+local qfx = { apiVersion = 2, active = 256, reads = 0, loaded = {}, broken = {} }
 function qfx:GetManifest() assert(self == qfx, "colon call"); return MANIFEST end
-function qfx:ActivateSpec(spec) assert(self == qfx); if not DATA[spec] then return false end self.active = spec; return true end
-function qfx:ActivateCurrentSpec() assert(self == qfx); self.active = currentSpec; return true end
+function qfx:EnsureContentModule(kind)
+  assert(self == qfx)
+  assert(kind == "mythicplus" or kind == "raidHeroic" or kind == "raidMythic", "known module: " .. tostring(kind))
+  if self.broken[kind] then return false, "DISABLED" end
+  self.loaded[kind] = true; return true
+end
+local function rec(n, hero) return { sampleCount = n, heroRecommendations = hero and { { name = hero, sampleCount = n - 1 }, { name = "Other", sampleCount = 1 } } } end
 function qfx:GetRecommendedDungeonTalent(dungeon, spec)
-  assert(self == qfx)
-  if spec ~= self.active then return nil end
+  assert(self == qfx and self.loaded.mythicplus)
   self.reads = self.reads + 1
-  local c = DATA[spec].d[dungeon]
-  if c then return c, { sampleCount = dungeon == 1 and 25 or 1 } end
+  return DATA[spec] and DATA[spec].d[dungeon]
 end
+function qfx:GetDungeonData(dungeon, spec) assert(self == qfx); return rec(dungeon == 1 and 25 or 1) end
 function qfx:GetRecommendedRaidTalent(raid, boss, diff, spec)
-  assert(self == qfx)
-  if spec ~= self.active or raid ~= 9 then return nil end
-  local c = DATA[spec].r[boss .. ":" .. diff]
-  if c then return c, { sampleCount = 10 } end
+  assert(self == qfx and raid == 9 and self.loaded[diff == 4 and "raidHeroic" or "raidMythic"])
+  return DATA[spec] and DATA[spec].r[boss .. ":" .. diff]
 end
+function qfx:GetRaidData(raid, boss, diff, spec) assert(self == qfx); return rec(10, "Oracle") end
+-- API 1, as its web page describes it
+local old = { apiVersion = 1, active = 256 }
+function old:GetManifest() return MANIFEST end
+function old:ActivateSpec(spec) if not DATA[spec] then return false end self.active = spec; return true end
+function old:ActivateCurrentSpec() self.active = currentSpec; return true end
+function old:GetRecommendedDungeonTalent(dungeon, spec)
+  if spec ~= self.active then return nil end
+  local c = DATA[spec].d[dungeon]; if c then return c, { sampleCount = 25 } end
+end
+function old:GetRecommendedRaidTalent() return nil end
 local addonThere = false
 C_AddOns = { DoesAddOnExist = function(name) return name == "QFXTalentData" and addonThere end }
 
@@ -341,7 +355,7 @@ ok(cmp(HERO).newHero, "compare redone after Invalidate")
 ---------------------------------------------------------------------------
 -- Places and Builds without QFX
 ---------------------------------------------------------------------------
-local data, why = T:Builds(256)
+local data, why = T:Builds(256, "mplus")
 ok(data == nil and why == "missing", "missing addon")
 local p = T:Places("mplus", 256)
 ok(#p == 1 and p[1].items[1].name == "Ara Vault" and p[1].items[2].name == "Zul Keep", "mplus without QFX: game dungeons, sorted")
@@ -364,30 +378,40 @@ ok(b.class:GetText() == "Priest" and b.spec:GetText() == "Discipline", "header s
 -- Builds states
 ---------------------------------------------------------------------------
 addonThere = true; now = now + 11
-data, why = T:Builds(256)
+data, why = T:Builds(256, "mplus")
 ok(data == nil and why == "disabled", "installed but off: disabled")
-_G.QFXTalentData = qfx
-qfx.apiVersion = 2; now = now + 11
-data, why = T:Builds(256)
-ok(data == nil and why == "version", "other api version")
-qfx.apiVersion = 1
-data, why = T:Builds(256)
-ok(why == "version", "errors are cached for a moment")
+_G.QFXTalentData = { apiVersion = 3, GetManifest = function() return MANIFEST end }; now = now + 11
+data, why = T:Builds(256, "mplus")
+ok(data == nil and why == "version", "an API without the calls we need")
+_G.QFXTalentData = old; now = now + 11
+data = T:Builds(256, "mplus")
+ok(data and data["d:ara vault"].count == 25, "API 1 still works")
+data = T:Builds(62, "mplus")
+ok(data and data["d:ara vault"].code == ARCANE and old.active == 256, "API 1: own spec re-activated after reading another")
+_G.QFXTalentData = qfx; local m2 = {}; for k, v in pairs(MANIFEST) do m2[k] = v end; MANIFEST = m2
+qfx.broken.mythicplus = true; T.Source:Manifest()
+data, why = T:Builds(256, "mplus")
+ok(data == nil and why == "module", "a switched-off QFX module")
+qfx.broken.mythicplus = nil
+data, why = T:Builds(256, "mplus")
+ok(why == "module", "errors are cached for a moment")
 now = now + 11
-data, why = T:Builds(256)
+data, why = T:Builds(256, "mplus")
 ok(data and why == nil, "builds for current spec")
 ok(data["d:ara vault"].code == SAME and data["d:ara vault"].count == 25, "dungeon build and sample count")
-ok(data["b:warden:4"].code == HERO and data["b:warden:5"].code == OLDHASH, "heroic and mythic boss builds")
+local h4, m5 = T:Builds(256, 4), T:Builds(256, 5)
+ok(h4["b:warden"].code == HERO and m5["b:warden"].code == OLDHASH, "heroic and mythic boss builds")
+ok(h4["b:warden"].hero == "Oracle" and h4["b:warden"].count == 9 and h4["b:warden"].of == 10, "hero tree and its share")
+qfx.apiVersion = 7; ok(T.Source:Read(256, "mplus"), "a new version number alone doesn't matter"); qfx.apiVersion = 2
 ok(data["d:empty hall"] == nil, "no entry for a dungeon without a build")
 local reads = qfx.reads
-T:Builds(256)
+T:Builds(256, "mplus")
 ok(qfx.reads == reads, "builds are cached")
-data = T:Builds(62)
+data = T:Builds(62, "mplus")
 ok(data and data["d:ara vault"].code == ARCANE, "builds for another spec")
-ok(qfx.active == 256, "own spec re-activated after reading another")
-data, why = T:Builds(63)
+data, why = T:Builds(63, "mplus")
 ok(data == nil and why == "nospec", "spec with no builds")
-data, why = T:Builds(nil)
+data, why = T:Builds(nil, "mplus")
 ok(data == nil and why == "nospec", "no spec")
 
 p = T:Places("mplus", 256)
@@ -457,9 +481,9 @@ ok(b.groups[1].places[1]._text == "Ara Vault" and b.groups[1].places[3]._text ==
 local es = entries()
 ok(#es == 3, "own build + two recommended")
 ok(es[1].tag.text._text == "Yours" and es[1].from._text == "Mine" and es[1].del._shown, "own build first, removable")
-ok(es[2].tag.text._text == "Recommended" and es[2].from._text == "from 25 top players" and not es[2].del._shown, "recommended row")
+ok(es[2].tag.text._text == "Recommended" and es[2].from._text == "25 top players" and not es[2].del._shown, "recommended row")
 ok(es[2].state._text == "Same as your current build" and not es[2].talents._shown, "same status")
-ok(es[3].from._text == "from 1 top player" and es[3].state._text == "1 talent to change", "diff status")
+ok(es[3].from._text == "1 top player" and es[3].state._text == "1 talent to change", "diff status")
 ok(has(es[3].talents._text, "Take") and has(es[3].talents._text, "Epsilon") and has(es[3].talents._text, "Delta"), "take and drop lines")
 ok(b.groups[1].none[3]._shown and b.groups[1].none[3]._text == "No recommended build yet.", "dungeon with no build says so")
 ok(not b.diffs[1]._shown and not b.diffs[2]._shown, "no difficulty chips on mplus")

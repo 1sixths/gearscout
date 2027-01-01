@@ -28,7 +28,9 @@ function Source:API()
     local there = C_AddOns and Call(C_AddOns.DoesAddOnExist, self.addon)
     return nil, there and "disabled" or "missing"
   end
-  if api.apiVersion ~= 1 then return nil, "version" end
+  if type(api.GetRecommendedDungeonTalent) ~= "function" or type(api.GetRecommendedRaidTalent) ~= "function" then
+    return nil, "version"
+  end
   return api
 end
 
@@ -72,31 +74,47 @@ function Source:Manifest()
   return out
 end
 
--- { [place key] = { code, count } } for dungeons, { [place key .. ":4" / ":5"] = ... } for bosses.
--- QFX keeps one spec unpacked at a time, so copy what we need and put the player's own spec back.
-function Source:Read(specID)
+-- { [place key] = { code, count, of, hero } }. kind = "mplus", 4 (Heroic raid) or 5 (Mythic raid).
+-- API 2 keeps each kind in its own load-on-demand addon and names the hero tree. API 1 (still what its web page
+-- describes) had one addon, kept one spec unpacked at a time, and returned the record with the code. Both are read by
+-- what they offer, not by version number, so a new number alone doesn't switch the page off.
+local MODULE = { mplus = "mythicplus", [4] = "raidHeroic", [5] = "raidMythic" }
+function Source:Read(specID, kind)
   local man, why = self:Manifest()
   if not man then return nil, why end
   local api = self:API()
-  local ok = Call(api.ActivateSpec, api, specID)
-  if not ok then return nil, "nospec" end
+  local lazy = type(api.EnsureContentModule) == "function"
+  if lazy then
+    if not Call(api.EnsureContentModule, api, MODULE[kind]) then return nil, "module" end
+  elseif not Call(api.ActivateSpec, api, specID) then
+    return nil, "nospec"
+  end
   local out, n = {}, 0
-  local function put(key, code, data)
-    if type(code) ~= "string" or code == "" then return end
-    out[key] = { code = code, count = type(data) == "table" and tonumber(data.sampleCount) or nil }
+  local function put(key, code, data, record, ...)
+    if type(code) ~= "string" or #code < 27 or code:find("[^%w+/=]") then return end
+    if type(data) ~= "table" then data = Call(record, api, ...) end
+    data = type(data) == "table" and data or {}
+    local of = tonumber(data.sampleCount)
+    local top = type(data.heroRecommendations) == "table" and data.heroRecommendations[1]
+    top = type(top) == "table" and top or {}
+    out[key] = { code = code, of = of, count = tonumber(top.sampleCount) or of, hero = top.name }
     n = n + 1
   end
-  for _, d in ipairs(man.dungeons) do
-    put(d.key, Call(api.GetRecommendedDungeonTalent, api, d.id, specID))
-  end
-  for _, r in ipairs(man.raids) do
-    for _, b in ipairs(r.bosses) do
-      for _, diff in ipairs({ 4, 5 }) do
-        put(b.key .. ":" .. diff, Call(api.GetRecommendedRaidTalent, api, r.id, b.id, diff, specID))
+  if kind == "mplus" then
+    for _, d in ipairs(man.dungeons) do
+      local code, data = Call(api.GetRecommendedDungeonTalent, api, d.id, specID)
+      put(d.key, code, data, api.GetDungeonData, d.id, specID)
+    end
+  else
+    for _, r in ipairs(man.raids) do
+      for _, b in ipairs(r.bosses) do
+        local code, data = Call(api.GetRecommendedRaidTalent, api, r.id, b.id, kind, specID)
+        put(b.key, code, data, api.GetRaidData, r.id, b.id, kind, specID)
       end
     end
   end
-  if specID ~= T:CurrentSpec() then Call(api.ActivateCurrentSpec, api) end
+  if not lazy and specID ~= T:CurrentSpec() then Call(api.ActivateCurrentSpec, api) end
+  if n == 0 then return nil, (api.apiVersion == 1 or api.apiVersion == 2) and "nospec" or "version" end
   return out, nil, n
 end
 
@@ -144,25 +162,29 @@ function T:Specs(file)
 end
 
 ---------------------------------------------------------------------------
--- Recommended builds (cached per spec)
+-- Recommended builds (cached per spec and kind)
 ---------------------------------------------------------------------------
 local cache, RETRY = {}, 10
 
--- builds table, or nil and why: missing / disabled / version / empty / nospec
-function T:Builds(specID)
+-- builds table, or nil and why: missing / disabled / module / version / empty / nospec
+function T:Builds(specID, kind)
   if not specID then return nil, "nospec" end
   local now = GetTime and GetTime() or 0
   local raw = Source.raw
-  local c = cache[specID]
+  local key = specID .. ":" .. tostring(kind)
+  local c = cache[key]
   if c and (c.data and c.raw == raw or c.err and now - c.at < RETRY) then return c.data, c.err end
-  local data, err, n = Source:Read(specID)
-  cache[specID] = { data = data, err = err, at = now, raw = Source.raw }
+  local data, err, n = Source:Read(specID, kind)
+  cache[key] = { data = data, err = err, at = now, raw = Source.raw }
   if ns.Tracker and ns.Tracker.AddLog then
     local man = Source.man
     pcall(ns.Tracker.AddLog, ns.Tracker, "talents", data
-      and fmt("spec %s: %d builds, %s, %s, %d dungeons, %d raids", tostring(specID), n or 0, tostring(man.season),
+      and fmt("%s: %d builds, api %s, %s, %s, %d dungeons, %d raids", key, n or 0,
+        tostring((Source:API() or {}).apiVersion), tostring(man.season),
         tostring(man.date), #man.dungeons, #man.raids)
-      or fmt("spec %s: no builds (%s)", tostring(specID), tostring(err)))
+      or fmt("%s: no builds (%s, api %s, %s)", key, tostring(err),
+        tostring(type(_G.QFXTalentData) == "table" and _G.QFXTalentData.apiVersion),
+        tostring(type(_G.QFXTalentData) == "table" and _G.QFXTalentData.lastError)))
   end
   return data, err
 end

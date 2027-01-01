@@ -79,8 +79,9 @@ SavedVariables: `GearScoutDB`. Progress, skips and probe data are stored per cha
 - **Proc uptime** is `1 - exp(-rppm/60 * duration)`: a proc while the buff is up only refreshes it. SimulationCraft's `sc_spell_data.inc` (midnight branch) has the real rates.
 - **Gambles get said out loud (Sam's Marl rule).** Keep a low-odds task, but make the first step and note say it's a gamble and name better uses (`GS:MarlGamble`).
 - **Plan vs. screen.** `Sim:PlanBuild()` (main build) drives crests and tasks; the Best gear box shows whichever build is picked. New planner code should use `PlanBuild`, not `CurrentSpecID` + `Profile`.
-- **Talent build data.** GearScout ships none. Warcraft Logs' API terms bar passing its content on through in-game add-ons, and Archon told another talent addon to stop using its data. QFX Talent Data is read at runtime through its public API (`_G.QFXTalentData`, apiVersion 1). Keep the source swappable, and never copy its data into this repo.
-- **QFX unpacks one spec at a time.** `Source:Read` copies what it needs, then calls `ActivateCurrentSpec`.
+- **Talent build data.** GearScout ships none. Warcraft Logs' API terms bar passing its content on through in-game add-ons, and Archon told another talent addon to stop using its data. QFX Talent Data is read at runtime through its public API (`_G.QFXTalentData`). Keep the source swappable, and never copy its data into this repo.
+- **QFX is on API 2; its web page still describes API 1.** API 2 keeps Mythic+, Heroic and Mythic in load-on-demand addons (`EnsureContentModule`), and `GetRecommended*` returns only the code (counts and hero trees are in `Get*Data`). Go by which functions exist, not the version number. Its strings have a zero tree hash, so "outdated" can't be detected for them.
+- **Weapons a spec needs** are in `WEAPON_KIND` (Sim.lua). Stat weights alone put a Protection Paladin in a two-hander. The rule is off when the player owns no fitting weapons.
 - **No clipboard.** Addons can't write to it. Copy build selects the text and the player presses Ctrl+C.
 - **Lua 5.1.** WoW runs Lua 5.1. Don't use `goto`, integer division `//`, or `utf8` in the addon.
 
@@ -117,7 +118,8 @@ Sixths Scout Helper uploads the saved file (`GearScout.lua`) to the Cloudflare D
 - Useful commands: `/gsc sim`, `/gsc compare`, `/gsc effects [item]`, `/gsc weights`, `/gsc learned`, `/gsc weekly`, `/gsc slack <n>`, `/gsc resetweek`.
 
 ## Status
-- **v0.6.16** (2026-12-31). Offline tests pass; not tried in game. Talents tab. The QFX calls follow its CurseForge page and haven't been run against the real addon.
+- **v0.6.17** (2026-12-31). Offline tests pass. Weapon rules per spec; QFX API 2, checked offline against Sam's installed QFX files (2026.12.31). Importing a build hasn't been tried in game.
+- v0.6.16 (2026-12-31): Talents tab. In game it opened, but rejected QFX's API 2.
 - v0.6.15 (2026-12-30): trinket sims and rankings.
 - v0.6.14: trinket rules and proc fixes, Marl gamble note, hero talent refresh.
 - v0.6.13: Sam confirmed the Stats page looks right and saves in game; not much else since v0.6.3 is confirmed. Stats page (`UI:LayoutStats`, `UI.stat` is the unsaved working copy), `S.Dropdown` / `S.OpenMenu`, recommended hero talents. Sam approved a mockup first: https://claude.ai/artifact/64dmsxDn4n8DCtGfzsaLPq
@@ -133,8 +135,8 @@ Sixths Scout Helper uploads the saved file (`GearScout.lua`) to the Cloudflare D
 
 ## Next up
 Each of these needs Sam's OK first.
-1. **Confirm v0.6.4 to v0.6.16 in game.** Read Sam's log first: the `season` line shows what the game reported.
-   - Talents (v0.6.16): the `talents` log line gives the number of builds, season, dungeons and raids QFX returned. Check that a copied build imports, that the take/drop list matches the talent window, and that "same" shows after importing.
+1. **Confirm v0.6.4 to v0.6.17 in game.** Read Sam's log first: the `season` line shows what the game reported.
+   - Talents (v0.6.17): the `talents` log line gives the number of builds, season, dungeons and raids QFX returned. Check that a copied build imports, that the take/drop list matches the talent window, and that "same" shows after importing.
    - Stats page: layout, dropdown lists (position, closing) and typing amounts in the real client, the hero talent shown is right, and it changes when you swap hero talents.
    - Trinkets: tooltips show sims per build with the right names, and Best gear settles after one Equip all.
    - Weapon DPS: `/gsc sim` on an Agility or Strength character shows "weapon dps" in the reasons and sensible percentages. The `ITEM_MOD_DAMAGE_PER_SECOND_SHORT` key is untested in game.
