@@ -1,4 +1,4 @@
-# GearScout by Sixths (v0.6.17) — weekly ilvl planner for WoW Midnight
+# GearScout by Sixths (v0.6.18) — weekly ilvl planner for WoW Midnight
 
 Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Manual: copy the `GearScout` folder into `World of Warcraft/_retail_/Interface/AddOns/`, then type `/gsc`.
 
@@ -10,6 +10,12 @@ Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Ma
 - Sorts: Recommended (vault goals first, then best per hour), Time, Biggest upgrade, Upgrade/hour.
 - "Minutes I have today" + **Plan it** stars (★) the best set of tasks that fits your time.
 - Bountiful Delves (Tier 8) fold in getting a Coffer Key first when you don't have one, using the fastest shard source. Below Tier 8 it tells you to save your keys.
+
+## New in v0.6.18
+- Crest upgrades always start at an item's next rank. A 2/6 chest could show "3/6 -> 4/6" because that rank gives +4 item levels and 2/6 -> 3/6 gives +3.
+- Tasks that reward crests are valued with the same corrected order.
+- "Upgrade X instead" shows the gain for exactly the ranks listed, and is only suggested when you can afford enough ranks to beat the worn item.
+- Tracker: the "Click: details" hint no longer covers long steps in a small window.
 
 ## New in v0.6.17
 - Best gear knows which weapons a spec needs. Protection (Paladin and Warrior) and Holy Paladin keep a one-hander and shield, Retribution and Arms keep a two-hander, and Enhancement keeps two one-handers. If you don't own the right kind, it still compares what you have.

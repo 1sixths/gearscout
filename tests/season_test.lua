@@ -77,6 +77,35 @@ local t = find("spend_crests")
 ok(t and t.steps[1]:find("free"), "step says free: " .. tostring(t and t.steps[1]))
 ok(near(GS:CrestGain("champion", 20), 4), "new crests are valued on the first paid rank (298 -> 302)")
 
+-- v0.6.18: ranks are bought in order, even though 3 -> 4 (+4) gains more than 2 -> 3 (+3)
+local HEROK = "Hero 2/6"
+reset(); tracks[5] = HEROK; tracks[10] = "Champion 2/6"; cur[HERO] = 20; cur[CHAMP] = 20; t = find("spend_crests")
+local txt = table.concat(t and t.steps or {}, "\n")
+ok(txt:find("Chest: Hero 2/6 %-> 3/6 %(%+3 ilvl"), "chest offers its next rank: " .. txt)
+ok(txt:find("Hands: Champion 2/6 %-> 3/6 %(%+3 ilvl"), "hands offer their next rank: " .. txt)
+ok(near(GS:CrestGain("hero", 20), 4), "the next 20 crests are worth rank 4")
+cur[HERO] = 40; t = find("spend_crests")
+ok(table.concat(t.steps, "\n"):find("Chest: Hero 2/6 %-> 4/6 %(%+7 ilvl"), "two affordable ranks read 2/6 -> 4/6")
+do -- buying order on its own
+  local function U(slot, rank, pct, x)
+    local u = { slot = slot, rank = rank, pct = pct, gain = 3, cost = 20 }
+    for k, v in pairs(x or {}) do u[k] = v end
+    return u
+  end
+  local function seq(list) local o = {}; for _, u in ipairs(list) do o[#o + 1] = u.slot .. ":" .. u.rank end; return table.concat(o, " ") end
+  local out, r = GS:OrderRanks({ U(5, 4, 0.9), U(5, 3, 0.2), U(6, 3, 0.3) }, 20)
+  ok(seq(out) == "6:3 5:3 5:4" and r.n == 1, "best next rank first: " .. seq(out))
+  out, r = GS:OrderRanks({ U(5, 3, 0.9), U(6, 2, 0.1, { cost = 0 }) }, 0)
+  ok(seq(out) == "6:2 5:3" and r.n == 1, "free rank first: " .. seq(out))
+  -- a bag item that needs two ranks to beat the worn one is bought whole or not at all
+  local a, b = U(14, 3, 0.5, { bagLink = "x" }), U(14, 4, 0.5, { bagLink = "x" })
+  a.pack = { a, b }; b.pack = a.pack
+  out, r = GS:OrderRanks({ a, b, U(5, 3, 0.1) }, 20)
+  ok(seq(out) == "5:3 14:3 14:4" and r.n == 1, "half a package is never funded: " .. seq(out))
+  out, r = GS:OrderRanks({ a, b, U(5, 3, 0.1) }, 40)
+  ok(seq(out) == "14:3 14:4 5:3" and r.n == 2, "a whole package is: " .. seq(out))
+end
+
 -- trade-ups: 30 for 10, only when unlocked on this character
 reset(); tracks[1] = "Hero 1/6"; cur[CHAMP] = 70
 ok(not find("trade_champion"), "no trade without the achievement")

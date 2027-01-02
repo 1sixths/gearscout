@@ -205,17 +205,27 @@ function GS:ScanCrests()
         local b, tdef = o.item, o.tdef
         local weight = TWO_HAND[b.equipLoc or ""] and 2 or 1
         local mark = Watermark(b.link)
-        local prev
+        -- Total vs the worn item at each rank. The ranks it takes to start winning are one package: buying only
+        -- part of it gains nothing, so they share its total. Later ranks count what they add.
+        local prev, pack = 0, {}
         for r = b.trackCur + 1, b.trackTop do
           local crest = tdef.crestForRank and tdef.crestForRank[r]
           local gain = (tdef.ilvls[r] or 0) - (tdef.ilvls[r - 1] or 0)
           if crest and st.needs[crest] and gain > 0 then
             local up = { slot = pos, rank = r, track = b.track, crest = crest, gain = gain * weight,
-              bagName = b.name, bagLink = b.link, instead = true, insideTotal = o.total,
-              cost = costOf(crest, mark, tdef.ilvls[r]) }
-            local ok, p = pcall(S.BagUpgradeDelta, S, b.link, tdef.ilvls[r])
-            local ok0, p0 = pcall(S.BagUpgradeDelta, S, b.link, tdef.ilvls[r - 1])
-            if ok and ok0 and type(p) == "number" and type(p0) == "number" then up.pct = p - p0 end
+              bagName = b.name, bagLink = b.link, instead = true, cost = costOf(crest, mark, tdef.ilvls[r]) }
+            local okP, p = pcall(S.BagUpgradeDelta, S, b.link, tdef.ilvls[r])
+            p = okP and type(p) == "number" and p or nil
+            if pack then
+              pack[#pack + 1] = up
+              up.pack = pack
+              if p and p > 0.05 then
+                for _, u in ipairs(pack) do u.pct = p / #pack end
+                prev, pack = p, nil
+              end
+            elseif p then
+              up.pct, prev = p - prev, p
+            end
             addUp(up)
           end
         end
@@ -223,23 +233,63 @@ function GS:ScanCrests()
     end
   end
 
-  -- free ranks first, then best gain; held crests fund the first ones
   for key, list in pairs(st.needs) do
-    table.sort(list, function(a, b)
-      if (a.cost == 0) ~= (b.cost == 0) then return a.cost == 0 end
-      if a.pct and b.pct and a.pct ~= b.pct then return a.pct > b.pct end
-      return a.gain > b.gain
-    end)
-    local left = st.held[key] or 0
-    local ready = { n = 0, gain = 0 }
-    for i = 1, #list do
-      if list[i].cost > left then break end
-      left = left - list[i].cost
-      ready.n = ready.n + 1
-      ready.gain = ready.gain + list[i].gain
-    end
-    st.ready[key] = ready
+    st.needs[key], st.ready[key] = self:OrderRanks(list, st.held[key] or 0)
   end
+end
+
+-- Buying order for one crest type. An item's ranks can only be bought in order, so each pick is the best NEXT
+-- step among the items: free first, then most gain per crest. Steps the held crests can pay for come first.
+-- Returns the ordered list and what the held crests fund: { n = ranks, gain }.
+function GS:OrderRanks(list, held)
+  local items, byKey = {}, {}
+  for _, up in ipairs(list) do
+    local k = up.slot .. "|" .. (up.bagLink or "")
+    local it = byKey[k]
+    if not it then it = { at = 1 }; byKey[k] = it; items[#items + 1] = it end
+    it[#it + 1] = up
+  end
+  for _, it in ipairs(items) do table.sort(it, function(a, b) return a.rank < b.rank end) end
+
+  local function nextStep(it)
+    local first = it[it.at]
+    if not first then return nil end
+    local step = { it = it, n = first.pack and #first.pack or 1, cost = 0, gain = 0, pct = 0 }
+    for i = it.at, it.at + step.n - 1 do
+      local up = it[i]
+      step.cost, step.gain = step.cost + up.cost, step.gain + up.gain
+      step.pct = step.pct and up.pct and step.pct + up.pct or nil
+    end
+    return step
+  end
+  local function better(a, b, left)
+    local fa, fb = a.cost <= left, b.cost <= left
+    if fa ~= fb then return fa end
+    if (a.cost == 0) ~= (b.cost == 0) then return a.cost == 0 end
+    local ca, cb = max(a.cost, 1), max(b.cost, 1)
+    if a.pct and b.pct and a.pct / ca ~= b.pct / cb then return a.pct / ca > b.pct / cb end
+    return a.gain / ca > b.gain / cb
+  end
+
+  local out, ready, left, funding = {}, { n = 0, gain = 0 }, held, true
+  while true do
+    local best
+    for _, it in ipairs(items) do
+      local step = nextStep(it)
+      if step and (not best or better(step, best, left)) then best = step end
+    end
+    if not best then break end
+    if best.cost > left then funding, left = false, 0 end
+    if funding then
+      left = left - best.cost
+      ready.n, ready.gain = ready.n + best.n, ready.gain + best.gain
+    end
+    for _ = 1, best.n do
+      out[#out + 1] = best.it[best.it.at]
+      best.it.at = best.it.at + 1
+    end
+  end
+  return out, ready
 end
 
 -- Summed slot gain from earning `amount` more crests of a type (beyond what you hold),
@@ -311,7 +361,7 @@ function GS:AddSpendCrestTask(tasks)
         local g = bySlot[gkey]
         if not g then
           g = { slot = up.slot, track = up.track, lo = up.rank - 1, hi = up.rank, gain = 0, crests = 0, name = ct.name or ct.key,
-            bagName = up.bagName, instead = up.instead, total = up.insideTotal }
+            bagName = up.bagName, instead = up.instead }
           bySlot[gkey] = g
           order[#order + 1] = g
         end
@@ -331,7 +381,7 @@ function GS:AddSpendCrestTask(tasks)
     local price = g.crests > 0 and fmt("%d %s", g.crests, g.name) or "free"
     if g.instead then
       steps[#steps + 1] = fmt("Upgrade %s instead (%s): %+.1f%% (%s %d/6 -> %d/6, replaces the worn %s)", g.bagName,
-        g.crests > 0 and (g.crests .. " crests") or "free", g.total or g.pct or 0, g.track, g.lo, g.hi, (SLOT_NAME[g.slot] or "item"):lower())
+        g.crests > 0 and (g.crests .. " crests") or "free", g.pct or 0, g.track, g.lo, g.hi, (SLOT_NAME[g.slot] or "item"):lower())
     elseif g.bagName then
       steps[#steps + 1] = fmt("%s: in bags: %s %s %d/6 -> %d/6 (+%d ilvl%s, %s)", SLOT_NAME[g.slot] or ("slot " .. g.slot),
         g.bagName, g.track, g.lo, g.hi, g.gain, g.pct and fmt(", %+.1f%% damage", g.pct) or "", price)

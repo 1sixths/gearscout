@@ -640,6 +640,9 @@ function PT:Refresh(now)
       end
     end
   end
+  -- the hint sits at the bottom edge, or under the text when long steps run past a small window
+  f.hint:ClearAllPoints()
+  f.hint:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", PAD, min(PAD, H - (y - 6) - 14))
   f.grip:SetShown(not (DB() or {}).locked)
 end
 

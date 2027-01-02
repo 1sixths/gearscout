@@ -399,6 +399,16 @@ ok(GS.db.tracker.w == 270 and GS.db.tracker.h == 140, "size saved")
 local small = 0
 for i = 2, #T.frame.blocks do if T.frame.blocks[i]._shown then small = small + 1 end end
 ok(not T.frame.vault[1].bar._shown and small < shownNext, "small frame drops vault + some next tasks (" .. small .. ")")
+ok(T.frame.hint._pt[5] == T.frame.hint._pt[4], "hint at the bottom edge when the text fits")
+do -- long wrapped steps in a small window: the hint goes under them
+  local old = Obj.GetStringHeight
+  Obj.GetStringHeight = function() return 60 end
+  T:Refresh(true)
+  local b = T.frame.blocks[1]
+  local hintTop = T.frame._h - T.frame.hint._pt[5] - 14
+  ok(hintTop >= -b._pt[5] + b._h, "hint is below the steps (" .. hintTop .. ")")
+  Obj.GetStringHeight = old
+end
 T.frame:SetSize(270, 600); T:Refresh(true)
 local big = 0
 for i = 2, #T.frame.blocks do if T.frame.blocks[i]._shown then big = big + 1 end end

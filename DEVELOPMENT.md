@@ -118,7 +118,8 @@ Sixths Scout Helper uploads the saved file (`GearScout.lua`) to the Cloudflare D
 - Useful commands: `/gsc sim`, `/gsc compare`, `/gsc effects [item]`, `/gsc weights`, `/gsc learned`, `/gsc weekly`, `/gsc slack <n>`, `/gsc resetweek`.
 
 ## Status
-- **v0.6.17** (2026-12-31). Offline tests pass. Weapon rules per spec; QFX API 2, checked offline against Sam's installed QFX files (2026.12.31). Importing a build hasn't been tried in game.
+- **v0.6.18** (2027-01-01). Offline tests pass; not yet confirmed in game. Sam's warrior (chest Hero 2/6, hands Champion 2/6) was told 3/6 -> 4/6: ranks were sorted by gain alone. `GS:OrderRanks` now picks each item's next rank; `up.pack` groups the ranks a bag item needs before it beats the worn one.
+- v0.6.17 (2026-12-31). Offline tests pass. Weapon rules per spec; QFX API 2, checked offline against Sam's installed QFX files (2026.12.31). Importing a build hasn't been tried in game.
 - v0.6.16 (2026-12-31): Talents tab. In game it opened, but rejected QFX's API 2.
 - v0.6.15 (2026-12-30): trinket sims and rankings.
 - v0.6.14: trinket rules and proc fixes, Marl gamble note, hero talent refresh.
@@ -135,7 +136,7 @@ Sixths Scout Helper uploads the saved file (`GearScout.lua`) to the Cloudflare D
 
 ## Next up
 Each of these needs Sam's OK first.
-1. **Confirm v0.6.4 to v0.6.17 in game.** Read Sam's log first: the `season` line shows what the game reported.
+1. **Confirm v0.6.4 to v0.6.18 in game.** Read Sam's log first: the `season` line shows what the game reported.
    - Talents (v0.6.17): the `talents` log line gives the number of builds, season, dungeons and raids QFX returned. Check that a copied build imports, that the take/drop list matches the talent window, and that "same" shows after importing.
    - Stats page: layout, dropdown lists (position, closing) and typing amounts in the real client, the hero talent shown is right, and it changes when you swap hero talents.
    - Trinkets: tooltips show sims per build with the right names, and Best gear settles after one Equip all.
@@ -157,19 +158,23 @@ Each of these needs Sam's OK first.
    - "A Nightmarish Task" (94446) gave a Scalebound Herald's Flute; AltGearer says it summons Azta'rec in a Delve for a 305 item. How often is unknown.
    - Waypoints land in the right place, with and without TomTom.
    - Azta'rec hides after a kill; the ? kill is matched by the English achievement name.
-2. **Talents, once copying works in game.** A one-click "Add to my talents" button, and a reminder when your build doesn't match the dungeon or boss.
-3. **v0.7: crafting.**
+2. **v0.6.19: gems and enchants (Sam asked 2027-01-01; plan needs his OK before building).** Today items are compared with no enchants or gems (`GetItemStats` leaves them out), and sockets count for nothing.
+   - Value each socket, filled or empty, as a typical gem for the spec.
+   - "Re-enchant" and "re-gem" notes after a swap, when the worn piece has them and the new one doesn't.
+   - A note listing worn pieces with no enchant or an empty socket, with a best-in-slot and a budget pick for each.
+   - Tracker: the open-section marker (U+25BE) shows as a box in game, so Inter probably lacks it. Swap the glyph.
+3. **Talents, once copying works in game.** A one-click "Add to my talents" button, and a reminder when your build doesn't match the dungeon or boss.
+4. **v0.7: crafting.**
    - Suggest crafted pieces and embellishments (max 2).
    - Recraft suggestions.
-   - Compare items as if enchanted and gemmed ("only better if enchanted").
-4. **"How you play" weighting.** Use the probe's per-spell damage and active time to adjust stat weights or effect values.
-5. **Bag icons.** Coin for safe to vendor, green arrow for upgrade. Ask Sam which bag addon he uses, if any; he hadn't answered.
-6. **From the AltGearer comparison, not built yet.**
+5. **"How you play" weighting.** Use the probe's per-spell damage and active time to adjust stat weights or effect values.
+6. **Bag icons.** Coin for safe to vendor, green arrow for upgrade. Ask Sam which bag addon he uses, if any; he hadn't answered.
+7. **From the AltGearer comparison, not built yet.**
    - Gilded Stashes: Tier 11 Bountiful Delves, 5 Myth crests each, up to 4 a week, no key needed (Delver's Journey rank 4).
    - Voidcores (bonus rolls at Vault item level) and Venomstones (10 push a maxed weapon, trinket or neck past its cap).
    - Order advice: Wah'du before Catalyst and crafting; milestones such as "first +6" and "one +10 a week".
    - Treat sim gains under about 0.5% as a tie.
-7. **Smaller gaps.**
+8. **Smaller gaps.**
    - Help text for task ids `caches` and `level`.
    - Proc rate for Jan'thrazet.
    - The random Normal/Timewalking dungeon (Shadowlands reward quest) isn't timed; only difficulties 2/23 are tracked.

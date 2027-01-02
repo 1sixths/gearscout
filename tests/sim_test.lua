@@ -1171,6 +1171,12 @@ do
   ok(inst ~= nil, "bag item that wins once upgraded replaces the worn item's upgrade rows")
   tasks = {}; GS:AddSpendCrestTask(tasks)
   ok(table.concat(tasks[1].steps, "\n"):find("Upgrade Almost Wrist instead %(%d+ crests%): %+"), "'Upgrade <bag item> instead' step: " .. table.concat(tasks[1].steps, " | "))
+  do -- the % is the total at the rank the step shows
+    local txt = table.concat(tasks[1].steps, "\n")
+    local pct, lo, hi = txt:match("Upgrade Almost Wrist instead %(%d+ crests%): %+([%d%.]+)%% %(Champion (%d)/6 %-> (%d)/6")
+    local want = Sim:BagUpgradeDelta(hiW, ns.Data.crests.tracks.Champion.ilvls[tonumber(hi)])
+    ok(lo == "1" and want and math.abs(tonumber(pct) - want) < 0.051, "instead % matches its ranks: " .. txt .. " want " .. tostring(want))
+  end
   C_TooltipInfo.GetInventoryItem = oldInv
   for p = 1, 17 do equipped[p] = savedEq[p] end
   clearBags(); Sim:Invalidate()
