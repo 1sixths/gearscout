@@ -109,6 +109,7 @@ end
 -- Glyphs that Inter has; plain ASCII if we fell back to the stock font.
 S.glyph = {
   arrow = S.fontFailed and ">" or "\226\150\182", -- U+25B6
+  down = S.fontFailed and "v" or "\226\150\188", -- U+25BC (Inter has no U+25BE or U+25B8)
   check = S.fontFailed and "x" or "\226\156\147", -- U+2713
 }
 

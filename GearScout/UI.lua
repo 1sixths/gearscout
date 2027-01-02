@@ -950,6 +950,7 @@ end
 
 local GEAR_SECTIONS = {
   { title = "Upgrade with crests", test = function(id) return id == "spend_crests" end },
+  { title = "Enchants and gems",   test = function(id) return id == "finish_gear" end },
   { title = "Trade crests",        test = function(id) return id:match("^trade_") ~= nil end },
   { title = "Tier set",            test = function(id) return id:match("^tier_") ~= nil end },
   { title = "World quest upgrades", test = function(id) return id:match("^wq_") ~= nil end },
@@ -1566,6 +1567,7 @@ function UI:LayoutBestGear()
         if sw.baseOnly then line = line .. "  |cff8d8a82upgrade even before its effect|r" end
         local hasWhy = sw.why and sw.why ~= ""
         if hasWhy then line = line .. "\n|cff8d8a82" .. sw.why .. "|r" end
+        if sw.redo then line = line .. (hasWhy and "|cffffd76a; " or "  |cffffd76a") .. sw.redo .. " after swapping|r" end
         local fs = self:Text(line, "r12", C.sub, hasWhy and 30 or 16, 2, hasWhy)
         if sw.estimate then
           local tip = Take(self.pools.tip, self.child)
@@ -1986,6 +1988,7 @@ local ev = CreateFrame("Frame")
 ev:RegisterEvent("ADDON_LOADED")
 ev:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
 ev:RegisterEvent("WEEKLY_REWARDS_UPDATE")
+pcall(ev.RegisterUnitEvent, ev, "UNIT_INVENTORY_CHANGED", "player")
 ev:RegisterEvent("CURRENCY_DISPLAY_UPDATE")
 ev:RegisterEvent("UPDATE_INSTANCE_INFO")
 ev:RegisterEvent("BAG_UPDATE_DELAYED")

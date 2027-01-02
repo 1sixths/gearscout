@@ -548,6 +548,8 @@ local function ItemInfo(link, bag, bslot)
   info.ilvl = tonumber((try(C_Item.GetDetailedItemLevelInfo, link))) or (r[1] and tonumber(r[5])) or nil
   local raw = try(C_Item.GetItemStats, link)
   info.stats = NormStats(raw)
+  info.sockets, info.gems = 0, 0
+  if ns.Enchants then info.sockets, info.gems = ns.Enchants:Sockets(link) end
   info.pending = not (r[1] and r[2] and info.ilvl and raw)
   if not info.tipRead then
     ReadTip(info, link, bag, bslot)
@@ -828,6 +830,14 @@ local function GetCtx(specID, profile, variant)
     avgIlvl = AvgIlvl(),
     fx = {}, rated = {},
   }
+  if ns.Enchants then
+    -- every socket counts as the spec's usual gem, filled or not. Gems you wear are already in your ratings.
+    ctx.gem = ns.Enchants:Gem(w, tgt, base)
+    ctx.ring = ns.Enchants:Ring(w, tgt, base)
+    for k, v in pairs(ctx.gem and ctx.gem.stats or {}) do
+      for _, it in pairs(eq) do ctx.naked[k] = ctx.naked[k] - v * (it.info.gems or 0) end
+    end
+  end
   ctx.ratesTrinkets = ns.Trinkets and Sim.trinketRule ~= false and ns.Trinkets:Kind(specID, profile) ~= nil or false
   ctx.simmed = ns.Trinkets and ns.Trinkets:Kind(specID, profile) == "sim" or false
   do -- your weighted stats now, to turn sim percentages into the same scale
@@ -925,6 +935,9 @@ local function Contrib(ctx, it)
   local s = StOf(it, ctx.primKey)
   local c = { prim = s.prim, crit = s.crit, haste = s.haste, mastery = s.mastery, vers = s.vers, extra = 0, dps = s.dps or 0,
     fcrit = 0, fhaste = 0, fmastery = 0, fvers = 0 }
+  if ctx.gem and (it.info.sockets or 0) > 0 then -- upgrades don't raise a gem, so no scaling
+    for k, v in pairs(ctx.gem.stats) do c[k] = c[k] + v * it.info.sockets end
+  end
   -- simmed specs: a trinket is worth what the sims say. Its stats still count (targets, totals), so only the
   -- difference is added. One without a sim stands in as an average trinket.
   local r, il = nil, nil
@@ -1218,6 +1231,33 @@ function Sim:ItemDelta(link, profile, specID)
   end
   local reasons, any = FxReasons(ctx, involved)
   return pct, SLOT_NAME[pos], false, any and { reasons = reasons } or nil
+end
+
+-- The usual gem and the best plain ring enchant for a spec (see Enchants.lua).
+function Sim:GemAndRing(specID, profile)
+  local ctx = GetCtx(specID, profile)
+  return ctx and ctx.gem, ctx and ctx.ring
+end
+
+-- % gain from adding plain stats ({ haste = 20 }) to what you wear.
+function Sim:StatsPct(stats, specID, profile)
+  local ctx = GetCtx(specID, profile)
+  if not ctx then return 0 end
+  local a, tier = Eval(ctx, Equipped())
+  local b = {}
+  for k, v in pairs(a) do b[k] = v + (stats[k] or 0) end
+  return Pct(ctx, b, tier, a, tier)
+end
+
+-- % gain from one more average item level, to turn a % into item levels.
+function Sim:IlvlPct(specID, profile)
+  local ctx = GetCtx(specID, profile)
+  if not ctx then return 0 end
+  local eq, up = Equipped(), {}
+  for pos, it in pairs(eq) do up[pos] = it.info.equipLoc == "INVTYPE_TRINKET" and it or Scaled(it, ILVL_GROWTH) end
+  local a, ta = Eval(ctx, eq)
+  local b, tb = Eval(ctx, up)
+  return Pct(ctx, b, tb, a, ta)
 end
 
 function Sim:UpgradeDelta(invSlot, fromIlvl, toIlvl, profile)
@@ -1753,6 +1793,8 @@ local function WhyText(ctx, newIt, oldIt, tier0, tierF, L)
   local parts = {}
   local d = DiffText(ctx, newIt, oldIt, ctx.wdps and 5 or 4)
   if d ~= "" then parts[#parts + 1] = d end
+  local ds = (newIt and newIt.info.sockets or 0) - (oldIt and oldIt.info.sockets or 0)
+  if ds ~= 0 then parts[#parts + 1] = fmt("%+d socket%s", ds, math.abs(ds) == 1 and "" or "s") end
   if newIt and newIt.info.check then
     parts[#parts + 1] = "upgrade even before its effect"
   elseif newIt and newIt.info.fx then
@@ -1784,6 +1826,7 @@ local function SwapEntry(pos, fin, orig)
     e.to, e.toIlvl, e.name, e.quality = fin.link, fin.ilvl, fin.info.name, fin.info.quality
     e.bag, e.bagSlot = fin.bag, fin.bagSlot
     e.itemID = fin.info.itemID
+    if orig and ns.Enchants then e.redo = ns.Enchants:Redo(pos, orig.link, fin.link) end
   end
   return e
 end
@@ -2296,7 +2339,8 @@ local function Dominates(o, it)
   -- o is at least as good as it in every stat and item level
   if (o.ilvl or 0) < (it.ilvl or 0) then return false, false end
   local a, b = o.info.stats, it.info.stats
-  local strict = (o.ilvl or 0) > (it.ilvl or 0)
+  if (o.info.sockets or 0) < (it.info.sockets or 0) then return false, false end
+  local strict = (o.ilvl or 0) > (it.ilvl or 0) or (o.info.sockets or 0) > (it.info.sockets or 0)
   for _, k in ipairs({ "str", "agi", "int", "crit", "haste", "mastery", "vers", "dps" }) do
     if (a[k] or 0) < (b[k] or 0) then return false, false end
     if (a[k] or 0) > (b[k] or 0) then strict = true end
@@ -2715,6 +2759,7 @@ function Sim:PrintSim()
     Say(fmt("  %s: %s (%s) -> %s (%s)  %s", s.slotName, s.fromName or "empty", s.fromIlvl or "-",
       s.name or "?", s.toIlvl or "-", detail))
     if s.why and s.why ~= "" then Say("      " .. s.why) end
+    if s.redo then Say("      then " .. s.redo) end
   end
 end
 
@@ -2769,6 +2814,7 @@ do
       "TRAIT_CONFIG_UPDATED", "BAG_UPDATE_DELAYED", "GET_ITEM_INFO_RECEIVED", "PLAYER_LOGIN" }) do
       pcall(f.RegisterEvent, f, e)
     end
+    pcall(f.RegisterUnitEvent, f, "UNIT_INVENTORY_CHANGED", "player") -- a worn item was enchanted or gemmed
     local pending
     f:SetScript("OnEvent", function(_, event)
       if event == "GET_ITEM_INFO_RECEIVED" then

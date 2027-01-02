@@ -758,6 +758,7 @@ function GS:BuildTasks()
   if self.AnnotateTier then pcall(self.AnnotateTier, self, tasks) end
   self:AddCacheTasks(tasks)
   if self.AddSpendCrestTask then self:AddSpendCrestTask(tasks) end
+  if self.AddFinishGearTask then pcall(self.AddFinishGearTask, self, tasks) end
   for _, t in ipairs(tasks) do
     if not t.hidden and not t.crestApplied and self.ApplyCrests then self:ApplyCrests(t); t.crestApplied = true end
   end
@@ -1002,7 +1003,7 @@ end
 function GS:TaskTab(t)
   local id = t.id or ""
   if t.cat == "vault" and id:match("^vault_") then return "vault" end
-  if id == "spend_crests" or id:match("^trade_") or id:match("^tier_") or id:match("^wq_")
+  if id == "spend_crests" or id == "finish_gear" or id:match("^trade_") or id:match("^tier_") or id:match("^wq_")
     or id == "vault_loot" then return "gear" end
   return "week"
 end

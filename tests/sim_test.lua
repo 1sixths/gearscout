@@ -1599,5 +1599,90 @@ do
   clearBags(); Sim:Invalidate()
 end
 
+-- v0.6.19: enchants, gems and sockets (own small data set; enchantdata_test checks the shipped one) ------
+do
+  local keep = {}
+  for p = 1, 17 do keep[p] = equipped[p]; equipped[p] = nil end
+  clearBags()
+  C_Item.GetItemNumSockets = function(link) return itemOf(link).sockets or 0 end
+  ns.EnchantData = {
+    gems = { { id = 1001, name = "Crit Gem", main = "crit", second = "vers", a = 16, b = 7 },
+      { id = 1002, name = "Haste Gem", main = "haste", second = "mastery", a = 16, b = 7 } },
+    rings = { crit = { name = "Crit Ring", amt = 20 }, haste = { name = "Haste Ring", amt = 20 }, mastery = { name = "Mast Ring", amt = 20 }, vers = { name = "Vers Ring", amt = 20 } },
+    diamonds = { [1999] = "Big Diamond" }, chest = { int = "Chest Int" }, legs = { int = "Leg Int" }, helm = "Helm X", shoulder = "Shoulder X", boots = "Boots X",
+    specs = { [1467] = { weapon = { st = "Raid Blade", aoe = "Dungeon Blade" }, diamond = "Big Diamond" } },
+  }
+  load("Enchants.lua")
+  local E = ns.Enchants
+  local function put(link, ench, g1, g2) return (link:gsub("(item:%d+)::::::", "%1:" .. (ench or "") .. ":" .. (g1 or "") .. ":" .. (g2 or "") .. ":::")) end
+  local r = E:Read("|cnIQ3|Hitem:87451:4721::41438:::::53:257:::1:6658|h[x]|h|r")
+  ok(r.enchant == 4721 and #r.gems == 1 and r.gems[1] == 41438, "link: enchant and a gem in the second socket")
+  ok(E:Read("item:5").enchant == nil and #E:Read("item:5").gems == 0 and #E:Read(nil).gems == 0, "short and nil links")
+  ok(#E:Read("item:5::::::90:1467:::1:9").gems == 0, "level and spec fields aren't gems")
+  local w = Sim:Weights(1467, "st")
+  ok(E:Gem({ haste = 0.6, crit = 0.4, mastery = 0.5, vers = 0.3 }).name == "Haste Gem", "gem follows the stat order")
+  ok(E:Gem({ haste = 0.6, crit = 0.5 }, { crit = { at = 900, w = 1.1 } }, { crit = 100 }).name == "Crit Gem", "gem goes to an unmet target")
+  ok(E:Gem({ haste = 0.6, crit = 0.5 }, { crit = { at = 900, w = 1.1 } }, { crit = 950 }).name == "Haste Gem", "and back once it's met")
+  ok(E:Ring({ haste = 0.5, vers = 0.6 }).text == "Vers Ring (vers)", "ring follows the stat order")
+
+  local S0 = stats(200, 100, 100, 100, 100)
+  local plain = mk("Plain Neck", "INVTYPE_NECK", 4, 0, 300, S0)
+  local sock = mk("Socket Neck", "INVTYPE_NECK", 4, 0, 300, S0, { sockets = 1 })
+  equip(2, plain); equip(16, put(eStaff, 50)); bag(sock); Sim:Invalidate()
+  local res = Sim:BestGear(1467, "st")
+  ok(#res.swaps == 1 and res.swaps[1].name == "Socket Neck" and res.swaps[1].pct > 0, "same neck with a socket wins")
+  ok(res.swaps[1].why:find("%+1 socket"), "why names the socket: " .. res.swaps[1].why)
+  ok(not res.swaps[1].redo, "no re-gem note when the worn neck had no gem")
+  local empty = Sim:ItemDelta(sock, "st", 1467)
+  clearBags(); local filled = put(sock, nil, 1002); bag(filled); Sim:Invalidate()
+  ok(near(empty, (Sim:ItemDelta(filled, "st", 1467)), 1e-9), "an empty socket is worth the same as a filled one")
+  -- wearing the gemmed one: an identical empty one is no upgrade and no downgrade
+  clearBags(); equip(2, filled); bag(sock); Sim:Invalidate()
+  ok(#Sim:BestGear(1467, "st").swaps == 0, "no swap between gemmed and empty copies")
+  local vend = {}
+  clearBags(); equip(2, plain); bag(sock); Sim:Invalidate()
+  for _, v in ipairs(Sim:VendorList()) do vend[v.name] = true end
+  ok(not vend["Socket Neck"], "a socketed copy is never safe to vendor")
+
+  -- notes after a swap
+  local ring = mk("Worn Ring", "INVTYPE_FINGER", 4, 0, 280, stats(100, 60, 60, 60, 60), { sockets = 1 })
+  local ring2 = mk("New Ring", "INVTYPE_FINGER", 4, 0, 310, stats(200, 120, 120, 120, 120), { sockets = 1 })
+  clearBags(); equip(2, nil); equip(11, put(ring, 77, 1002)); bag(ring2); Sim:Invalidate()
+  local sw
+  for _, x in ipairs(Sim:BestGear(1467, "st").swaps) do if x.name == "New Ring" then sw = x end end
+  ok(E:Redo(11, equipped[11], ring2) == "re-enchant and re-gem", "both notes")
+  ok(E:Redo(11, equipped[11], put(ring2, 78)) == "re-gem" and E:Redo(11, equipped[11], put(ring2, nil, 1)) == "re-enchant", "one note each")
+  ok(E:Redo(2, put(plain, 5), sock) == nil, "a neck can't be enchanted, so no note")
+  ok(sw ~= nil, "new ring suggested")
+
+  -- the task
+  equip(11, put(ring, 77, 1002)); equip(12, ring2); clearBags()
+  local chest = mk("Bare Chest", "INVTYPE_CHEST", 4, 3, 300, S0); equip(5, chest)
+  equip(15, mk("Cloak", "INVTYPE_CLOAK", 4, 1, 300, S0)); equip(9, mk("Wrist", "INVTYPE_WRIST", 4, 3, 300, S0, { sockets = 2 }))
+  equip(16, eStaff); Sim:Invalidate()
+  ns.Orders:SetMain(1467, "st"); Sim:Invalidate()
+  local function task() local t = {}; GS:AddFinishGearTask(t); return t[1] end
+  local t = task(); local txt = table.concat(t.steps, "\n")
+  ok(t.title == "Finish your gear: add 3 enchants and 3 gems", t.title)
+  ok(t.value > 0.005 and t.value < 3, "value in item levels: " .. fmt2(t.value))
+  ok(txt:find("Main hand: no enchant. Use Raid Blade", 1, true) and txt:find("Chest: no enchant. Use Chest Int", 1, true), "weapon and chest picks: " .. txt)
+  ok(txt:find("Ring 2: no enchant. Use", 1, true) and not txt:find("Ring 1", 1, true) and not txt:find("Back", 1, true), "finished ring and cloak not listed")
+  ok(select(2, txt:gsub("Big Diamond", "")) == 1, "one diamond only")
+  ok(txt:find("Wrist: 2 empty sockets", 1, true) and not txt:find("Wrist: no enchant", 1, true), "wrist: sockets only")
+  ok(t.steps[#t.steps]:find("cheaper quality"), "cheaper version line")
+  equip(11, put(ring, 77, 1999)); Sim:Invalidate()
+  ok(not table.concat(task().steps, "\n"):find("Big Diamond"), "no second diamond when one is socketed")
+  -- a piece Best gear replaces is skipped; the one from the bags is listed
+  bag(mk("Better Chest", "INVTYPE_CHEST", 4, 3, 330, stats(400, 200, 200, 200, 200))); Sim:Invalidate()
+  txt = table.concat(task().steps, "\n")
+  ok(txt:find("Chest (Better Chest, in bags): no enchant", 1, true) and not txt:find("Chest: no enchant", 1, true), "replacement listed: " .. txt)
+  clearBags(); for p = 1, 17 do equipped[p] = nil end
+  equip(16, put(eStaff, 50)); Sim:Invalidate()
+  ok(task() == nil, "nothing missing, no task")
+  ns.EnchantData, ns.Enchants, C_Item.GetItemNumSockets = nil, nil, nil
+  for p = 1, 17 do equipped[p] = keep[p] end
+  clearBags(); Sim:Invalidate()
+end
+
 print = nil
 rawprint("all passed (" .. npass .. ")\n")

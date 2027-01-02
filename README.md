@@ -1,4 +1,4 @@
-# GearScout by Sixths (v0.6.18) — weekly ilvl planner for WoW Midnight
+# GearScout by Sixths (v0.6.19) — weekly ilvl planner for WoW Midnight
 
 Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Manual: copy the `GearScout` folder into `World of Warcraft/_retail_/Interface/AddOns/`, then type `/gsc`.
 
@@ -10,6 +10,14 @@ Install: easiest is **Sixths Scout Helper** (option 3, or 1 for both addons). Ma
 - Sorts: Recommended (vault goals first, then best per hour), Time, Biggest upgrade, Upgrade/hour.
 - "Minutes I have today" + **Plan it** stars (★) the best set of tasks that fits your time.
 - Bountiful Delves (Tier 8) fold in getting a Coffer Key first when you don't have one, using the fastest shard source. Below Tier 8 it tells you to save your keys.
+
+## New in v0.6.19
+- **Finish your gear.** A new task lists worn pieces with no enchant or an empty socket, and what to put on each. If Best gear is replacing a piece, it lists the new one instead.
+- Gems and plain ring enchants follow your stat order and targets. Weapon enchants, diamonds and Eyes of the Eagle follow guide picks for your spec (mostly Icy Veins).
+- Sockets count when comparing items. Each is worth your spec's usual gem, filled or empty.
+- Best gear says when to re-enchant or re-gem after a swap.
+- Tracker: the arrows beside Next and Great Vault show properly.
+- This update adds files: fully restart WoW.
 
 ## New in v0.6.18
 - Crest upgrades always start at an item's next rank. A 2/6 chest could show "3/6 -> 4/6" because that rank gives +4 item levels and 2/6 -> 3/6 gives +3.

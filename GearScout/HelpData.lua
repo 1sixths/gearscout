@@ -80,6 +80,11 @@ ns.HelpData = {
       where = "Use the item upgrade vendor in Silvermoon, then pick the gear piece you wear and the upgrade level.",
       tip = "Each crest type only upgrades items up to a limit set by its track. Upgrade the piece you will keep longest.",
     },
+    ["finish_gear"] = {
+      what = "Enchants and gems add stats to gear you already wear. This lists pieces with no enchant or an empty socket, and what to put on each.",
+      where = "Buy them at the auction house or from a crafter, then use them on the item. Death Knights use a Runeforge for weapons.",
+      tip = "Gems and most ring enchants follow your stat order. Weapon enchants, diamonds and special rings follow guide picks. Moving to a new piece soon? Use the cheaper quality.",
+    },
     ["trade_"] = {
       what = "Spare crests trade up into the next type, 30 for 10. Each trade unlocks on a character when it earns that track's 'of the Mist' achievement.",
       where = "Talk to Vaskarn in Silvermoon.",

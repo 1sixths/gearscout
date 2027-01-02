@@ -38,6 +38,8 @@ On top of that it adds:
 | EffectData.lua | Researched trinket/weapon effects; 31 of 33 proc rates are from Wowhead (`/cn/` mirror shows "每分钟触发 N 次"); `dpsBaseline` table |
 | TrinketData.lua | Trinket sims from Bloodmallet, 29 specs. **Generated**: run `python3 tools/update_trinkets.py`, never edit by hand |
 | TrinketTiers.lua | Guide trinket rankings (Icy Veins) for the 11 specs without sims. Edited by hand |
+| EnchantData.lua | Gems, ring enchants, diamonds, shared slot picks, and special picks per spec (weapon, diamond, Eyes of the Eagle), with sources. Edited by hand |
+| Enchants.lua | `ns.Enchants`: `Read`/`Sockets` (from the link), `Gem`/`Ring` (from stat weights), `Pick`, `Redo` (after a swap), `Missing`; `GS:AddFinishGearTask` |
 | Trinkets.lua | `ns.Trinkets`: `Rate` (sim % or tier at an item level), `Kind`, `Average`, `Source` |
 | Core.lua | Task model, `BuildTasks`, greedy `Plan`, per-character progress, skip kinds (now/week/never), `WhyText`, `VaultGrid`, `TaskTab` |
 | Crests.lua | Crest upgrade rows: ranked by sim % per crest; skips slots Best gear replaces. `MistEarned`/`RankCost` = Warband half price; free ranks come from `C_ItemUpgrade.GetHighWatermarkForItem`; trade-ups need the achievement on that character |
@@ -83,6 +85,9 @@ SavedVariables: `GearScoutDB`. Progress, skips and probe data are stored per cha
 - **QFX is on API 2; its web page still describes API 1.** API 2 keeps Mythic+, Heroic and Mythic in load-on-demand addons (`EnsureContentModule`), and `GetRecommended*` returns only the code (counts and hero trees are in `Get*Data`). Go by which functions exist, not the version number. Its strings have a zero tree hash, so "outdated" can't be detected for them.
 - **Weapons a spec needs** are in `WEAPON_KIND` (Sim.lua). Stat weights alone put a Protection Paladin in a two-hander. The rule is off when the player owns no fitting weapons.
 - **No clipboard.** Addons can't write to it. Copy build selects the text and the player presses Ctrl+C.
+- **Sockets and enchants.** Item stats never include enchants or gems. `Contrib` adds `ctx.gem` per socket, filled or empty, and `GetCtx` takes worn gems out of `naked` so they aren't counted twice. Enchants are never valued between items, only noted (`e.redo`).
+- **Sam's gem rule (2027-01-02).** Gems and ring enchants follow the stat order; only special ones need guide data. No separate budget list: cheaper means the lower quality of the same thing.
+- **Inter glyphs.** The font has U+25B6 and U+25BC but not U+25B8 or U+25BE. Check the font's character map before using a new symbol.
 - **Lua 5.1.** WoW runs Lua 5.1. Don't use `goto`, integer division `//`, or `utf8` in the addon.
 
 ## Release workflow
@@ -103,6 +108,7 @@ A scheduled task ("GearScout weekly stat orders") re-checks the guides and edits
 - Recommended hero talents (`rec`): about 20 specs a week, oldest `checked` first, from the page in `src`. Leave `st` or `aoe` out when the guides don't clearly pick one or contradict themselves.
 - Trinket sims: `python3 tools/update_trinkets.py` (needs bloodmallet.com in Sam's allowed domains; the FAQ says the data is free to use and asks for credit). It rewrites TrinketData.lua only when something moved by 0.5% or more.
 - Trinket rankings (TrinketTiers.lua): re-read the 11 Icy Veins pages when their date changes. Check each new name's item ID; never guess one.
+- Enchants (EnchantData.lua, not yet part of the scheduled task): re-read the `src` pages for the weapon, diamond and special ring only. Most specs rest on Icy Veins alone; `tests/enchantdata_test.lua` checks every entry.
 - Archon isn't used yet: whether it allows automated reading hasn't been checked.
 
 ## Reading Sam's logs
@@ -118,7 +124,8 @@ Sixths Scout Helper uploads the saved file (`GearScout.lua`) to the Cloudflare D
 - Useful commands: `/gsc sim`, `/gsc compare`, `/gsc effects [item]`, `/gsc weights`, `/gsc learned`, `/gsc weekly`, `/gsc slack <n>`, `/gsc resetweek`.
 
 ## Status
-- **v0.6.18** (2027-01-01). Offline tests pass; not yet confirmed in game. Sam's warrior (chest Hero 2/6, hands Champion 2/6) was told 3/6 -> 4/6: ranks were sorted by gain alone. `GS:OrderRanks` now picks each item's next rank; `up.pack` groups the ranks a bag item needs before it beats the worn one.
+- **v0.6.19** (2027-01-02). Offline tests pass; nothing confirmed in game. Enchants, gems and sockets.
+- v0.6.18 (2027-01-01). Offline tests pass; not yet confirmed in game. Sam's warrior (chest Hero 2/6, hands Champion 2/6) was told 3/6 -> 4/6: ranks were sorted by gain alone. `GS:OrderRanks` now picks each item's next rank; `up.pack` groups the ranks a bag item needs before it beats the worn one.
 - v0.6.17 (2026-12-31). Offline tests pass. Weapon rules per spec; QFX API 2, checked offline against Sam's installed QFX files (2026.12.31). Importing a build hasn't been tried in game.
 - v0.6.16 (2026-12-31): Talents tab. In game it opened, but rejected QFX's API 2.
 - v0.6.15 (2026-12-30): trinket sims and rankings.
@@ -136,7 +143,7 @@ Sixths Scout Helper uploads the saved file (`GearScout.lua`) to the Cloudflare D
 
 ## Next up
 Each of these needs Sam's OK first.
-1. **Confirm v0.6.4 to v0.6.18 in game.** Read Sam's log first: the `season` line shows what the game reported.
+1. **Confirm v0.6.4 to v0.6.19 in game.** Read Sam's log first: the `season` line shows what the game reported.
    - Talents (v0.6.17): the `talents` log line gives the number of builds, season, dungeons and raids QFX returned. Check that a copied build imports, that the take/drop list matches the talent window, and that "same" shows after importing.
    - Stats page: layout, dropdown lists (position, closing) and typing amounts in the real client, the hero talent shown is right, and it changes when you swap hero talents.
    - Trinkets: tooltips show sims per build with the right names, and Best gear settles after one Equip all.
@@ -158,11 +165,11 @@ Each of these needs Sam's OK first.
    - "A Nightmarish Task" (94446) gave a Scalebound Herald's Flute; AltGearer says it summons Azta'rec in a Delve for a 305 item. How often is unknown.
    - Waypoints land in the right place, with and without TomTom.
    - Azta'rec hides after a kill; the ? kill is matched by the English achievement name.
-2. **v0.6.19: gems and enchants (Sam asked 2027-01-01; plan needs his OK before building).** Today items are compared with no enchants or gems (`GetItemStats` leaves them out), and sockets count for nothing.
-   - Value each socket, filled or empty, as a typical gem for the spec.
-   - "Re-enchant" and "re-gem" notes after a swap, when the worn piece has them and the new one doesn't.
-   - A note listing worn pieces with no enchant or an empty socket, with a best-in-slot and a budget pick for each.
-   - Tracker: the open-section marker (U+25BE) shows as a box in game, so Inter probably lacks it. Swap the glyph.
+2. **Enchants and gems follow-up.**
+   - In game: does `C_Item.GetItemNumSockets` report sockets on worn and bag items, and does the list update right after enchanting or gemming (`UNIT_INVENTORY_CHANGED`)?
+   - Add EnchantData.lua to the scheduled weekly update (its allowed-files list too).
+   - Suggest adding a socket: helm, bracers and belt may take one from a Great Vault area vendor (weak source, confirm first).
+   - Powerful Eversong Diamond with 5+ sockets for some specs (in `note`, not coded).
 3. **Talents, once copying works in game.** A one-click "Add to my talents" button, and a reminder when your build doesn't match the dungeon or boss.
 4. **v0.7: crafting.**
    - Suggest crafted pieces and embellishments (max 2).

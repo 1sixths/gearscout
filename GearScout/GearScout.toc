@@ -3,7 +3,7 @@
 ## Notes: Weekly item-level planner by Sixths: what to do this week, sorted by time, upgrade size, or upgrade per hour.
 ## X-Website: https://github.com/1sixths/gearscout
 ## Author: Sixths
-## Version: 0.6.18
+## Version: 0.6.19
 ## SavedVariables: GearScoutDB
 ## OptionalDeps: QFXTalentData
 ## AddonCompartmentFunc: GearScout_OnAddonCompartmentClick
@@ -18,6 +18,7 @@ EffectData.lua
 StatData.lua
 TrinketData.lua
 TrinketTiers.lua
+EnchantData.lua
 CrestData.lua
 HelpData.lua
 Core.lua
@@ -27,6 +28,7 @@ Effects.lua
 StatOrders.lua
 Trinkets.lua
 Sim.lua
+Enchants.lua
 Tracker.lua
 Probe.lua
 Style.lua
